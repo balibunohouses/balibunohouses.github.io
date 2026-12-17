@@ -261,3 +261,7 @@ pre.msg{white-space:pre-wrap;font:14.5px/1.5 Inter,sans-serif;background:var(--z
 /* Champs de formulaire : chaque champ forme un bloc (évite les chevauchements dans les grilles à deux colonnes) */
 .f .fld{min-width:0}
 .f .g2{align-items:start}
+
+/* Explication sous le libellé */
+.f label .aide{display:block;font-size:12.5px;font-weight:400;font-style:italic;color:var(--faint);margin-top:2px}
+.f .g2{align-items:end}

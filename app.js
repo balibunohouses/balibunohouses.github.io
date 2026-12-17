@@ -2,7 +2,7 @@
    Fonctionne avec : config.js (adresse du serveur), moteur.js (calcul des loyers). */
 (() => {
 'use strict';
-const VERSION_APP = '2.0.1';
+const VERSION_APP = '2.0.2';
 const M = window.Moteur, U = M.utils;
 
 /* ============================== Outils ============================== */
@@ -533,6 +533,7 @@ function vPlus() {
     ${it('theme', 'moon', 'Apparence', { auto: 'Automatique', light: 'Clair', dark: 'Sombre' }[LS.get('theme', 'auto')] || 'Automatique')}
     ${S.defer ? it('installer', 'install', "Installer l'application", "Icône sur l'écran d'accueil") : ''}
     ${it('sous', 'help', 'Aide', "Mode d'emploi", 'data-v="aide"')}
+    ${it('maj', 'sync', 'Rechercher une mise à jour', 'Version installée : ' + VERSION_APP)}
     ${it('deconnexion', 'out', 'Se déconnecter de ce téléphone', 'Le lien de connexion sera redemandé')}
   </div>
   <p class="faint small" style="text-align:center;margin-top:22px">Balibuno Houses · version ${VERSION_APP}</p>`;
@@ -630,7 +631,8 @@ function confirmer(titre, texte, bouton, danger) {
 }
 
 /* Petites aides de formulaire */
-const champ = (lbl, html, hint) => `<div class="fld"><label>${lbl}</label>${html}${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
+/** Un champ = libellé, puis son explication juste dessous (petite, en italique), puis la case. */
+const champ = (lbl, html, hint) => `<div class="fld"><label>${lbl}${hint ? `<span class="aide">(${String(hint).replace(/\.$/, '')})</span>` : ''}</label>${html}</div>`;
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
 const inp = (name, val, a = '') => `<input name="${name}" id="f_${name}" value="${esc(val == null ? '' : val)}" ${a}>`;
 const mont = (name, val, a = '', sym) => `<div class="money"><span>${esc(sym || S.P.symbole || '$')}</span><input name="${name}" id="f_${name}" type="number" inputmode="decimal" step="any" min="0" value="${esc(val == null ? '' : val)}" ${a}></div>`;
@@ -805,7 +807,8 @@ function formBail(id, logId) {
     ${champ('E-mail', inp('email', v.email, 'type="email" inputmode="email" placeholder="facultatif"'))}
     <div class="g2">${champ("Date d'entrée", inp('debut', v.debut, 'type="date" required'))}${champ('Fin prévue', inp('finPrevue', v.finPrevue, 'type="date"'))}</div>
     ${b ? '' : `<div class="g2">${champ('Loyer mensuel', mont('loyer', l0.loyerRef || '', 'required'))}${champ('Charges mensuelles', mont('charges', 0))}</div>`}
-    <div class="g2">${champ('Jour limite de paiement', inp('jourLimite', v.jourLimite, 'type="number" inputmode="numeric" min="1" max="28" required'), (S.P.terme || 'echu') === 'echu' ? 'Du mois suivant le mois occupé.' : 'Du mois en cours.')}${champ('Caution versée', mont('cautionMontant', v.cautionMontant))}</div>
+    ${champ('Jour limite de paiement', inp('jourLimite', v.jourLimite, 'type="number" inputmode="numeric" min="1" max="28" required'), (S.P.terme || 'echu') === 'echu' ? 'du mois suivant le mois occupé' : 'du mois en cours')}
+    ${champ('Caution versée', mont('cautionMontant', v.cautionMontant))}
     <div class="choices" style="margin-top:8px" aria-label="Caution en mois de loyer"><button type="button" data-a="cm" data-v="1">1 mois</button><button type="button" data-a="cm" data-v="2">2 mois</button><button type="button" data-a="cm" data-v="3">3 mois</button><button type="button" data-a="cm" data-v="6">6 mois</button></div>
     ${b ? '' : `<label class="toggle"><input type="checkbox" name="enPlace" id="f_enPlace"><div><b>Locataire déjà en place</b><span>Il occupe le logement depuis avant aujourd'hui</span></div></label>
     <div id="enPlace" hidden>
@@ -1645,6 +1648,15 @@ const A = {
   periode: d => { S.per = S.mode === 'mois' ? U.decalerMois(S.per, +d.v) : U.decalerMois(S.per, 12 * d.v); rendre(); },
   filtreImm: d => { S.filtreImm = d.v; rendre(); },
   installer: async () => { if (!S.defer) return; S.defer.prompt(); const r = await S.defer.userChoice; S.defer = null; if (r.outcome === 'accepted') toast('Application installée'); rendre(); },
+  maj: async () => {
+    if (!('serviceWorker' in navigator)) return location.reload();
+    toast('Recherche d\'une mise à jour…');
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) { await reg.update(); if (reg.waiting) { reg.waiting.postMessage('activer'); return; } }
+    } catch (e) { /* hors connexion */ }
+    setTimeout(() => location.reload(), 1200);
+  },
   refusInstall: () => { LS.set('installRefus', true); rendre(); },
   deconnexion: async () => { if (await confirmer('Se déconnecter ?', 'Ce téléphone devra rouvrir un lien de connexion pour accéder aux données.' + (S.outbox.length ? ' Attention : ' + S.outbox.length + ' modification(s) pas encore envoyée(s) seront perdues.' : ''), 'Se déconnecter', true)) deconnecter(); }
 };
@@ -1695,7 +1707,8 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.defe
 
 /* Mises à jour de l'application */
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').then(reg => {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    if (reg.waiting && navigator.serviceWorker.controller) toast('Nouvelle version disponible', '', 20000, { libelle: 'Mettre à jour', fn: () => reg.waiting.postMessage('activer') });
     reg.addEventListener('updatefound', () => {
       const nv = reg.installing;
       nv.addEventListener('statechange', () => {
