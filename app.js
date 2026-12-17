@@ -2,7 +2,7 @@
    Fonctionne avec : config.js (adresse du serveur), moteur.js (calcul des loyers). */
 (() => {
 'use strict';
-const VERSION_APP = '2.0.2';
+const VERSION_APP = '2.0.3';
 const M = window.Moteur, U = M.utils;
 
 /* ============================== Outils ============================== */
@@ -810,20 +810,50 @@ function formBail(id, logId) {
     ${champ('Jour limite de paiement', inp('jourLimite', v.jourLimite, 'type="number" inputmode="numeric" min="1" max="28" required'), (S.P.terme || 'echu') === 'echu' ? 'du mois suivant le mois occupé' : 'du mois en cours')}
     ${champ('Caution versée', mont('cautionMontant', v.cautionMontant))}
     <div class="choices" style="margin-top:8px" aria-label="Caution en mois de loyer"><button type="button" data-a="cm" data-v="1">1 mois</button><button type="button" data-a="cm" data-v="2">2 mois</button><button type="button" data-a="cm" data-v="3">3 mois</button><button type="button" data-a="cm" data-v="6">6 mois</button></div>
-    ${b ? '' : `<label class="toggle"><input type="checkbox" name="enPlace" id="f_enPlace"><div><b>Locataire déjà en place</b><span>Il occupe le logement depuis avant aujourd'hui</span></div></label>
-    <div id="enPlace" hidden>
-      <div class="g2">${champ('Dernier mois entièrement payé', inp('dernierPaye', '', 'type="month"'))}${champ('Montant encore dû aujourd\'hui', mont('du', 0))}</div>
-      <p class="hint">Tout ce qu'il doit à ce jour (0 s'il est à jour). Les loyers suivants seront calculés automatiquement.</p></div>`}
+    <h4>Situation des paiements</h4>
+    ${b ? `${champ('Loyers calculés à partir du mois de', inp('suiviDepuis', v.suiviDepuis || String(v.debut || '').slice(0, 7), 'type="month" required'), 'premier mois de loyer à payer')}
+      ${champ('Autres sommes dues avant ce mois', mont('arriereInitial', v.arriereInitial || 0), 'reliquats, anciens impayés')}`
+    : `<div class="choices" role="radiogroup" aria-label="Situation des paiements">
+        <button type="button" data-a="situ" data-v="rien" aria-pressed="true">N'a encore rien payé</button>
+        <button type="button" data-a="situ" data-v="jusqua" aria-pressed="false">A payé jusqu'à un mois</button></div>
+      <input type="hidden" name="situ" value="rien">
+      <div id="zJusqua" hidden>${champ('Dernier mois entièrement payé', inp('dernierPaye', '', 'type="month"'))}</div>
+      ${champ('Autres sommes dues', mont('autres', 0), 'facultatif : reliquats, frais impayés avant l\'utilisation de l\'application')}`}
+    <div class="box" id="apercu" aria-live="polite"></div>
     ${champ('Notes', `<textarea name="notes" placeholder="Pièce d'identité, garant, conditions…">${esc(v.notes)}</textarea>`)}
     <div class="actions"><button class="btn">Enregistrer</button></div></form>`,
-  { acts: { cm: (d, el) => {
+  { acts: { situ: (d, el) => {
+      const f = el.closest('form'); f.situ.value = d.v;
+      $$('[data-a=situ]', f).forEach(x => x.setAttribute('aria-pressed', x === el));
+      $('#zJusqua', f).hidden = d.v !== 'jusqua'; f._apercu();
+    }, cm: (d, el) => {
       const f = el.closest('form');
       const m = b ? c.mensuel : (+f.loyer.value || 0) + (+f.charges.value || 0);
       if (!m) return toast("Indiquez d'abord le loyer.", 'err');
       f.cautionMontant.value = r2(m * +d.v);
     } }, monter: f => {
     const form = $('form', f);
-    const t = $('#f_enPlace', f); if (t) t.onchange = () => { $('#enPlace', f).hidden = !t.checked; };
+    // Aperçu en direct : ce que le locataire doit à ce jour avec les informations saisies.
+    let suiviTouche = false;
+    form._apercu = () => {
+      const d = lireForm(form), x = situationSaisie(d, b);
+      const tmp = Object.assign({ id: '_apercu', statut: 'actif', debut: d.debut, jourLimite: +d.jourLimite || 5 }, x);
+      const lo = b ? loyersDe(b.id).map(l => Object.assign({}, l, { bailId: '_apercu' })) : [{ bailId: '_apercu', dateEffet: '2000-01', loyer: +d.loyer || 0, charges: +d.charges || 0 }];
+      const pa = b ? S.data.Paiements.filter(p => p.bailId === b.id).map(p => Object.assign({}, p, { bailId: '_apercu' })) : [];
+      const de = b ? S.data.Depenses.filter(q => q.bailId === b.id).map(q => Object.assign({}, q, { bailId: '_apercu' })) : [];
+      const box = $('#apercu', f);
+      if (!d.debut || !(lo[0] && (+lo[0].loyer || 0) > 0)) { box.innerHTML = '<span class="mut small">Indiquez la date d\'entrée et le loyer pour voir ce qu\'il doit.</span>'; return; }
+      const c = M.calculerBail(tmp, { loyers: lo, paiements: pa, depenses: de }, S.P, S.auj);
+      const impayes = c.items.filter(it => it.ech <= S.auj && it.reste > 0);
+      box.innerHTML = `<div class="kv"><span>Doit à ce jour</span><b style="color:${c.arrieres ? 'var(--ko)' : 'var(--ok)'}">${esc(money(c.arrieres))}</b></div>
+        ${impayes.length ? `<div class="small mut" style="margin:2px 0 4px">${impayes.map(it => esc(it.libelle) + ' (dû le ' + esc(dFr(it.ech)) + ')').join(' · ')}</div>` : ''}
+        ${c.prochaine ? `<div class="kv"><span>Prochaine échéance</span><b>${esc(dFr(c.prochaine.ech))} · ${esc(money(c.prochaine.montant))}</b></div>` : ''}`;
+    };
+    if (form.suiviDepuis) form.suiviDepuis.addEventListener('input', () => { suiviTouche = true; });
+    form.debut.addEventListener('change', () => { if (form.suiviDepuis && !suiviTouche && form.debut.value) form.suiviDepuis.value = form.debut.value.slice(0, 7); });
+    form.addEventListener('input', () => form._apercu());
+    form.addEventListener('change', () => form._apercu());
+    form._apercu();
     form.onsubmit = e => {
       e.preventDefault(); const d = lireForm(form);
       if (!d.locataire.trim()) return erreur(form, 'Indiquez le nom du locataire.');
@@ -833,11 +863,13 @@ function formBail(id, logId) {
       const base = { locataire: d.locataire.trim(), telephone: d.telephone.trim(), telephone2: d.telephone2.trim(), email: d.email.trim(), debut: d.debut,
         finPrevue: d.finPrevue, jourLimite: jour, cautionMontant: +d.cautionMontant || 0, notes: d.notes };
       if (b) {
-        modifier([{ table: 'Baux', objet: Object.assign(nettoyer(b), base) }], 'Bail');
+        if (!/^\d{4}-\d{2}$/.test(d.suiviDepuis || '')) return erreur(form, 'Indiquez le mois à partir duquel les loyers sont dus.');
+        modifier([{ table: 'Baux', objet: Object.assign(nettoyer(b), base, situationSaisie(d, b)) }], 'Bail');
         fermer(); toast('Bail modifié'); return;
       }
       if (!(+d.loyer > 0)) return erreur(form, 'Indiquez le loyer mensuel.');
-      const bid = uid(), situ = situationDepart(d.enPlace === 'on', d.debut, jour, d.dernierPaye, +d.du || 0);
+      if (d.situ === 'jusqua' && !/^\d{4}-\d{2}$/.test(d.dernierPaye || '')) return erreur(form, 'Indiquez le dernier mois entièrement payé.');
+      const bid = uid(), situ = situationSaisie(d, null);
       modifier([
         { table: 'Baux', objet: Object.assign({ id: bid, logementId: d.logementId, statut: 'actif' }, base, situ) },
         { table: 'Loyers', objet: { id: uid(), bailId: bid, dateEffet: '2000-01', loyer: +d.loyer, charges: +d.charges || 0, motif: 'Loyer initial' } }
@@ -848,7 +880,17 @@ function formBail(id, logId) {
   } });
 }
 
-/** Point de départ du calcul des loyers.
+/** Situation de départ d'après le formulaire du bail.
+    Nouveau bail : les loyers sont dus à partir du mois d'entrée, ou du mois qui suit le dernier mois payé.
+    Bail existant : le mois de départ et les autres sommes dues sont modifiables directement. */
+function situationSaisie(d, b) {
+  if (b) return { suiviDepuis: String(d.suiviDepuis || '').slice(0, 7), arriereInitial: r2(+d.arriereInitial || 0), arriereDepuis: +d.arriereInitial > 0 ? (b.arriereDepuis || '') : '' };
+  const depuis = d.situ === 'jusqua' && /^\d{4}-\d{2}$/.test(d.dernierPaye || '') ? U.moisSuivant(d.dernierPaye) : String(d.debut || '').slice(0, 7);
+  const autres = r2(+d.autres || 0);
+  return { suiviDepuis: depuis, arriereInitial: autres, arriereDepuis: '' };
+}
+
+/** Point de départ du calcul des loyers (import de la fiche Excel).
     Nouveau locataire : à partir du mois d'entrée. Locataire en place : à partir du premier mois non encore échu,
     avec ce qu'il doit déjà en « arriérés antérieurs », datés du premier mois impayé. */
 function situationDepart(enPlace, debut, jour, dernierPaye, du) {

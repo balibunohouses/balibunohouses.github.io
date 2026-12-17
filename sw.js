@@ -1,7 +1,7 @@
 /* Balibuno Houses — fonctionnement hors connexion
    Fichiers de l'application : réseau d'abord (toujours la dernière version), copie locale si pas d'internet.
    Polices et bibliothèques : copie locale d'abord. */
-const VERSION = 'bh-2.0.2';
+const VERSION = 'bh-2.0.3';
 const COQUILLE = ['./', './index.html', './app.css', './app.js', './moteur.js', './config.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/favicon.svg'];
 
