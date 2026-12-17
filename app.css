@@ -257,3 +257,7 @@ pre.msg{white-space:pre-wrap;font:14.5px/1.5 Inter,sans-serif;background:var(--z
 .rap .acts .icb{width:38px;height:38px}
 @media(max-width:420px){.rap .av{display:none}.rap{gap:10px;padding:12px}}
 @media(max-width:600px){table.stk td.n{text-align:left}}
+
+/* Champs de formulaire : chaque champ forme un bloc (évite les chevauchements dans les grilles à deux colonnes) */
+.f .fld{min-width:0}
+.f .g2{align-items:start}

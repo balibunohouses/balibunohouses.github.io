@@ -1,5 +1,5 @@
 /* Balibuno Houses — fonctionnement hors connexion */
-const VERSION = 'bh-2.0.0';
+const VERSION = 'bh-2.0.1';
 const COQUILLE = ['./', './index.html', './app.css', './app.js', './moteur.js', './config.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/favicon.svg'];
 

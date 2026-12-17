@@ -2,7 +2,7 @@
    Fonctionne avec : config.js (adresse du serveur), moteur.js (calcul des loyers). */
 (() => {
 'use strict';
-const VERSION_APP = '2.0.0';
+const VERSION_APP = '2.0.1';
 const M = window.Moteur, U = M.utils;
 
 /* ============================== Outils ============================== */
@@ -630,7 +630,7 @@ function confirmer(titre, texte, bouton, danger) {
 }
 
 /* Petites aides de formulaire */
-const champ = (lbl, html, hint) => `<label>${lbl}</label>${html}${hint ? `<p class="hint">${hint}</p>` : ''}`;
+const champ = (lbl, html, hint) => `<div class="fld"><label>${lbl}</label>${html}${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
 const inp = (name, val, a = '') => `<input name="${name}" id="f_${name}" value="${esc(val == null ? '' : val)}" ${a}>`;
 const mont = (name, val, a = '', sym) => `<div class="money"><span>${esc(sym || S.P.symbole || '$')}</span><input name="${name}" id="f_${name}" type="number" inputmode="decimal" step="any" min="0" value="${esc(val == null ? '' : val)}" ${a}></div>`;
