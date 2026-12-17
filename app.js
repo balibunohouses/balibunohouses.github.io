@@ -2,7 +2,7 @@
    Fonctionne avec : config.js (adresse du serveur), moteur.js (calcul des loyers). */
 (() => {
 'use strict';
-const VERSION_APP = '2.0.5';
+const VERSION_APP = '1.0.0';
 const M = window.Moteur, U = M.utils;
 
 /* ============================== Outils ============================== */
@@ -233,7 +233,7 @@ function ecranConnexion(message) {
     <form class="f" id="fLogin" style="text-align:left">
       <label for="lien">Lien de connexion</label>
       <input id="lien" name="lien" autocomplete="off" placeholder="Collez ici le lien reçu" required>
-      <p class="hint">Le plus simple : ouvrez directement le lien reçu par e-mail ou par WhatsApp sur ce téléphone, dans Chrome.</p>
+      <p class="hint">Le plus simple : ouvrez directement le lien reçu par e-mail ou par WhatsApp sur cet appareil, dans Chrome.</p>
       <div class="actions"><button class="btn">Se connecter</button></div>
       <p class="err" id="lerr" hidden></p>
     </form></div></div>`;
@@ -368,7 +368,7 @@ function vBienvenue() {
 function bannieres() {
   let h = '';
   if (S.defer && !LS.get('installRefus', false)) h += `<div class="banner">${ic('install')}<div class="tx"><b>Installer l'application</b><br>Une icône sur l'écran d'accueil, en plein écran.</div><button class="btn sm" data-a="installer">Installer</button><button class="icb" data-a="refusInstall" aria-label="Plus tard">${ic('x')}</button></div>`;
-  if (S.outbox.length && (!navigator.onLine || !S.enLigne)) h += `<div class="banner warn">${ic('wifi')}<div class="tx">${S.outbox.length} modification(s) enregistrée(s) sur ce téléphone, envoi automatique dès le retour d'internet.</div></div>`;
+  if (S.outbox.length && (!navigator.onLine || !S.enLigne)) h += `<div class="banner warn">${ic('wifi')}<div class="tx">${S.outbox.length} modification(s) enregistrée(s) sur cet appareil, envoi automatique dès le retour d'internet.</div></div>`;
   return h ? `<div style="margin-bottom:14px">${h}</div>` : '';
 }
 
@@ -534,7 +534,7 @@ function vPlus() {
     ${S.defer ? it('installer', 'install', "Installer l'application", "Icône sur l'écran d'accueil") : ''}
     ${it('sous', 'help', 'Aide', "Mode d'emploi", 'data-v="aide"')}
     ${it('maj', 'sync', 'Rechercher une mise à jour', 'Version installée : ' + VERSION_APP)}
-    ${it('deconnexion', 'out', 'Se déconnecter de ce téléphone', 'Le lien de connexion sera redemandé')}
+    ${it('deconnexion', 'out', 'Se déconnecter de cet appareil', 'Le lien de connexion sera redemandé')}
   </div>
   <p class="faint small" style="text-align:center;margin-top:22px">Balibuno Houses · version ${VERSION_APP}</p>`;
 }
@@ -573,14 +573,14 @@ function vHistorique() {
 function vAide() {
   return `${retour}<div class="card pad" style="line-height:1.6">
   <h3 style="margin-top:0">Mode d'emploi</h3>
-  <p><b>Installer sur le téléphone.</b> Ouvrez le lien de connexion dans Chrome, puis menu ⋮ › « Installer l'application » (ou « Ajouter à l'écran d'accueil »).</p>
+  <p><b>Installer sur le téléphone ou l'ordinateur.</b> Ouvrez le lien de connexion dans Chrome (ou Edge sur ordinateur), puis menu ⋮ › « Installer l'application » (ou « Ajouter à l'écran d'accueil »).</p>
   <p><b>Échéances.</b> ${(S.P.terme || 'echu') === 'echu' ? "Le loyer d'un mois se paie après le mois occupé : le loyer de novembre est dû au plus tard le jour limite de décembre (le 5 par défaut)." : 'Le loyer se paie au début du mois, au plus tard le jour limite.'} Après le délai de grâce (${esc(S.P.delaiGrace)} jours), il passe en retard.</p>
   <p><b>Couleurs.</b> Vert : à jour. Bleu : échéance proche. Orange : échu, délai de grâce en cours. Rouge : en retard. Pointillés : logement libre.</p>
   <p><b>Encaisser.</b> Un paiement règle d'abord les dettes les plus anciennes, puis les mois à venir (avance). Vous pouvez aussi l'affecter à un mois précis. Les francs congolais sont convertis au taux indiqué. Le reçu PDF numéroté s'envoie par WhatsApp.</p>
   <p><b>Changer un loyer.</b> Fiche du locataire › « Changer le loyer » : le nouveau montant s'applique à partir du mois choisi, le passé reste intact.</p>
   <p><b>Dépenses.</b> Rattachez-les à un logement ou à tout l'immeuble. « À la charge du locataire » ajoute le montant à ce qu'il doit.</p>
   <p><b>Fin de contrat.</b> Saisissez l'état des lieux et les retenues : la caution règle d'abord ce qui est dû, l'application calcule ce qu'il faut rendre, et le décompte PDF part par WhatsApp.</p>
-  <p><b>Sans internet.</b> Tout reste consultable. Les encaissements et dépenses sont gardés sur le téléphone et envoyés automatiquement au retour du réseau.</p>
+  <p><b>Sans internet.</b> Tout reste consultable. Les encaissements et dépenses sont gardés sur l'appareil et envoyés automatiquement au retour du réseau.</p>
   <p><b>Alertes.</b> Chaque matin, un e-mail liste les retards et les échéances proches. Le 1er du mois, un rapport PDF du mois écoulé. Chaque dimanche, une copie de sauvegarde des données.</p>
   </div>`;
 }
@@ -1450,11 +1450,11 @@ async function ecranAcces() {
   try { L = (await enDirect('acces', { op: 'lister' })).acces; } catch (e) { fermer(); return; }
   const rendreL = () => {
     const act = L.filter(a => a.actif), rev = L.filter(a => !a.actif);
-    $('.fb', f).innerHTML = `<p class="mut">Chaque lien connecte un téléphone. Révoquez un lien perdu ou partagé par erreur : il cesse aussitôt de fonctionner.</p>
-      <div class="list">${act.map(a => `<div class="item" style="cursor:default"><div class="av">${ic('key')}</div><div class="tx"><b>${esc(a.nom)}${a.id === S.moi.id ? ' (ce téléphone)' : ''}</b><span>${{ proprietaire: 'Propriétaire', gerant: 'Gérant', lecture: 'Consultation' }[a.role]} · ${a.dernier ? 'utilisé le ' + esc(dFr(a.dernier.slice(0, 10))) : 'jamais utilisé'}</span></div>
+    $('.fb', f).innerHTML = `<p class="mut">Chaque personne a son propre lien, utilisable sur son téléphone et son ordinateur. Révoquez un lien perdu ou partagé par erreur : il cesse aussitôt de fonctionner partout.</p>
+      <div class="list">${act.map(a => `<div class="item" style="cursor:default"><div class="av">${ic('key')}</div><div class="tx"><b>${esc(a.nom)}${a.id === S.moi.id ? ' (vous)' : ''}</b><span>${{ proprietaire: 'Propriétaire', gerant: 'Gérant', lecture: 'Consultation' }[a.role]} · ${a.dernier ? 'utilisé le ' + esc(dFr(a.dernier.slice(0, 10))) : 'jamais utilisé'}</span></div>
         ${a.id !== S.moi.id ? `<button class="btn dng sm" data-a="rev" data-id="${esc(a.id)}">Révoquer</button>` : ''}</div>`).join('')}</div>
       <form class="f" id="fAcc"><h4>Créer un nouveau lien</h4>
-        ${champ('Pour qui ?', inp('nom', '', 'placeholder="Ex. Téléphone de Papa, Gérant Bukavu" required maxlength="60"'))}
+        ${champ('Pour qui ?', inp('nom', '', 'placeholder="Ex. Claude Balibuno, Gérant Bukavu" required maxlength="60"'))}
         ${champ('Droits', `<select name="role">${opt('proprietaire', 'Propriétaire (tout)', 'gerant')}${opt('gerant', 'Gérant (encaisser, dépenses, messages)', 'gerant')}${opt('lecture', 'Consultation seulement', 'gerant')}</select>`)}
         <div class="actions"><button class="btn">${ic('key')}Créer le lien</button></div></form>
       ${rev.length ? `<h4>Liens révoqués</h4><div class="list">${rev.map(a => `<div class="item" style="cursor:default"><div class="tx"><b class="mut">${esc(a.nom)}</b><span>révoqué</span></div></div>`).join('')}</div>` : ''}`;
@@ -1478,7 +1478,7 @@ async function ecranAcces() {
 }
 
 function afficherLien(lien, nom) {
-  const txt = `Bonjour, voici votre lien de connexion à Balibuno Houses. Ouvrez-le dans Chrome sur votre téléphone, puis installez l'application (menu ⋮ › Installer l'application). Ce lien est personnel, merci de ne pas le partager :\n${lien}`;
+  const txt = `Bonjour, voici votre lien de connexion à Balibuno Houses. Ouvrez-le dans Chrome sur votre téléphone ou votre ordinateur, puis installez l'application (menu ⋮ › Installer l'application). Ce lien est personnel, merci de ne pas le partager :\n${lien}`;
   ouvrir('Lien créé<small>' + esc(nom) + '</small>', `<div class="banner warn">${ic('alert')}<div class="tx">Ce lien donne accès aux données. Envoyez-le uniquement à la personne concernée. Il ne sera plus affiché ensuite.</div></div>
     <pre class="msg" style="margin-top:12px;word-break:break-all">${esc(lien)}</pre>
     <div class="row-btns" style="margin-top:12px"><a class="btn wa" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">${ic('wa')}Envoyer par WhatsApp</a><button class="btn sec2" data-a="cp">${ic('copy')}Copier</button></div>`,
@@ -1646,7 +1646,7 @@ function afficherPlan(f, plan) {
       sauverOutbox(); fusionner(); rendre();
       await envoyer();
       fermer();
-      toast(S.outbox.length ? 'Import enregistré sur le téléphone, envoi dès le retour d\'internet.' : 'Import terminé : ' + plan.baux.length + ' locataires.', S.outbox.length ? 'err' : '', 6000);
+      toast(S.outbox.length ? 'Import enregistré sur cet appareil, envoi dès le retour d\'internet.' : 'Import terminé : ' + plan.baux.length + ' locataires.', S.outbox.length ? 'err' : '', 6000);
       changerOnglet('logements');
     } catch (e) { bt.disabled = false; bt.textContent = 'Importer'; }
   };
@@ -1655,7 +1655,7 @@ function afficherPlan(f, plan) {
 /* ============================== Apparence ============================== */
 function ecranTheme() {
   const t = LS.get('theme', 'auto');
-  ouvrir('Apparence', `<div class="list">${[['auto', 'Automatique', 'Suit le réglage du téléphone'], ['light', 'Clair', 'Fond blanc'], ['dark', 'Sombre', 'Fond noir, reposant le soir']].map(([k, l, s]) =>
+  ouvrir('Apparence', `<div class="list">${[['auto', 'Automatique', 'Suit le réglage de l\'appareil'], ['light', 'Clair', 'Fond blanc'], ['dark', 'Sombre', 'Fond noir, reposant le soir']].map(([k, l, s]) =>
     `<button class="item" data-a="t" data-v="${k}"><div class="tx"><b>${l}</b><span>${s}</span></div>${t === k ? ic('check') : ''}</button>`).join('')}</div>`,
   { acts: { t: d => { LS.set('theme', d.v); if (d.v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = d.v; fermer(); rendre(); } } });
 }
@@ -1702,7 +1702,7 @@ const A = {
     setTimeout(() => location.reload(), 1200);
   },
   refusInstall: () => { LS.set('installRefus', true); rendre(); },
-  deconnexion: async () => { if (await confirmer('Se déconnecter ?', 'Ce téléphone devra rouvrir un lien de connexion pour accéder aux données.' + (S.outbox.length ? ' Attention : ' + S.outbox.length + ' modification(s) pas encore envoyée(s) seront perdues.' : ''), 'Se déconnecter', true)) deconnecter(); }
+  deconnexion: async () => { if (await confirmer('Se déconnecter ?', 'Cet appareil devra rouvrir un lien de connexion pour accéder aux données.' + (S.outbox.length ? ' Attention : ' + S.outbox.length + ' modification(s) pas encore envoyée(s) seront perdues.' : ''), 'Se déconnecter', true)) deconnecter(); }
 };
 
 document.addEventListener('click', e => {
