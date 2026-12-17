@@ -2,7 +2,7 @@
    Fonctionne avec : config.js (adresse du serveur), moteur.js (calcul des loyers). */
 (() => {
 'use strict';
-const VERSION_APP = '1.0.0';
+const VERSION_APP = '1.1.0';
 const M = window.Moteur, U = M.utils;
 
 /* ============================== Outils ============================== */
@@ -74,19 +74,26 @@ const ETATS = {
   ajour: ['À jour', 'ok'], clos: ['Clôturé', 'free'], libre: ['Libre', 'free']
 };
 const chip = e => `<span class="chip c-${ETATS[e][1]}">${ETATS[e][0]}</span>`;
-const TABLES = ['Immeubles', 'Logements', 'Baux', 'Loyers', 'Paiements', 'Depenses', 'Journal'];
+const TABLES = ['Immeubles', 'Logements', 'Baux', 'Loyers', 'Paiements', 'Depenses', 'Journal', 'Factures', 'Recettes', 'Remises'];
+const NATURES = ['Eau', 'Électricité', 'Réparation ou casse', 'Gardiennage', 'Frais divers', 'Autre'];
+const FONCTIONS = ['Propriétaire', 'Gérant', 'Gestionnaire', 'Comptable', 'Assistant'];
+const ROLES = { administrateur: 'Administrateur', gerant: 'Gérant', invite: 'Invité' };
 
 /* ============================== État ============================== */
 const S = {
-  serveur: '', cle: '', moi: null, P: {}, auj: '', base: null, outbox: [], data: null, calc: {}, sheetUrl: '',
+  serveur: '', cle: '', moi: null, P: {}, auj: '', base: null, outbox: [], data: null, calc: {}, sheetUrl: '', equipe: [], tauxHist: [],
   derniereSync: 0, chargement: false, envoi: false, enLigne: navigator.onLine,
   onglet: 'accueil', sous: '', per: '', mode: 'mois', filtreImm: '', recherche: '', defer: null
 };
-let IM = {}, LG = {}, BX = {}, ACT = {}, PAY = {}, DEP = {};
+let IM = {}, LG = {}, BX = {}, ACT = {}, PAY = {}, DEP = {}, FAC = {}, REC = {}, REM = {};
 
-const role = () => (S.moi && S.moi.role) || 'lecture';
-const admin = () => role() === 'proprietaire';
-const peutEcrire = t => admin() || (role() === 'gerant' && ['Paiements', 'Depenses', 'Journal', 'Baux'].includes(t));
+const role = () => { const r = (S.moi && S.moi.role) || 'invite'; return { proprietaire: 'administrateur', lecture: 'invite' }[r] || r; };
+const admin = () => role() === 'administrateur';
+const gerant = () => role() === 'gerant';
+const invite = () => role() === 'invite';
+const peutEcrire = t => admin() || (gerant() && ['Paiements', 'Depenses', 'Journal', 'Baux', 'Factures', 'Recettes', 'Remises'].includes(t));
+const nomPersonne = id => { const p = S.equipe.find(x => x.id === id); return p ? p.nom : ''; };
+const gerants = () => S.equipe.filter(x => x.role === 'gerant');
 
 function fusionner() {
   const d = {};
@@ -106,10 +113,12 @@ function fusionner() {
   d.Baux.forEach(b => { BX[b.id] = b; if (b.statut !== 'termine' && !b.archive) ACT[b.logementId] = b; });
   d.Paiements.forEach(x => PAY[x.id] = x);
   d.Depenses.forEach(x => DEP[x.id] = x);
+  FAC = {}; REC = {}; REM = {};
+  d.Factures.forEach(x => FAC[x.id] = x); d.Recettes.forEach(x => REC[x.id] = x); d.Remises.forEach(x => REM[x.id] = x);
   S.calc = M.calculerTout(donneesMoteur(), S.P, S.auj);
 }
 const donneesMoteur = () => ({ immeubles: S.data.Immeubles, logements: S.data.Logements, baux: S.data.Baux, loyers: S.data.Loyers,
-  paiements: S.data.Paiements, depenses: S.data.Depenses });
+  paiements: S.data.Paiements, depenses: S.data.Depenses, factures: S.data.Factures, recettes: S.data.Recettes, remises: S.data.Remises });
 const immeubles = () => S.data.Immeubles.filter(i => !i.archive).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
 const logementsDe = iid => S.data.Logements.filter(l => l.immeubleId === iid && !l.archive)
   .sort((a, b) => String(a.numero).localeCompare(String(b.numero), 'fr', { numeric: true }));
@@ -117,7 +126,7 @@ const nomLog = id => { const l = LG[id]; if (!l) return '—'; const i = IM[l.im
 const bauxActifs = () => S.data.Baux.filter(b => b.statut !== 'termine' && !b.archive);
 const loyersDe = bid => S.data.Loyers.filter(l => l.bailId === bid && !l.archive).sort((a, b) => a.dateEffet < b.dateEffet ? -1 : 1);
 
-function sauverCache() { LS.set('cache', { moi: S.moi, P: S.P, base: S.base, sheetUrl: S.sheetUrl, t: S.derniereSync }); }
+function sauverCache() { LS.set('cache', { moi: S.moi, P: S.P, base: S.base, sheetUrl: S.sheetUrl, t: S.derniereSync, equipe: S.equipe, tauxHist: S.tauxHist }); }
 function sauverOutbox() { LS.set('outbox', S.outbox); }
 
 /* ============================== Serveur ============================== */
@@ -141,7 +150,8 @@ async function charger(silencieux) {
   S.chargement = true; majSync();
   try {
     const j = await api('charger');
-    S.moi = j.moi; S.P = j.parametres; S.base = j.donnees; S.sheetUrl = j.sheetUrl || '';
+    S.moi = j.moi; S.P = j.parametres; S.base = j.donnees; S.sheetUrl = j.sheetUrl || ''; S.equipe = j.equipe || []; S.tauxHist = j.taux || [];
+    TABLES.forEach(t => { if (!S.base[t]) S.base[t] = []; });
     S.derniereSync = Date.now(); S.enLigne = true;
     sauverCache(); fusionner(); rendre();
   } catch (e) {
@@ -246,7 +256,12 @@ function ecranConnexion(message) {
 }
 
 /* ============================== Coquille ============================== */
-const ONGLETS = [['accueil', 'home', 'Accueil'], ['logements', 'build', 'Logements'], ['finances', 'chart', 'Finances'], ['depenses', 'tool', 'Dépenses'], ['plus', 'menu', 'Plus']];
+const ONGLETS_TOUS = { accueil: ['home', 'Accueil'], logements: ['build', 'Logements'], finances: ['chart', 'Finances'], caisse: ['cash', 'Caisse'], depenses: ['tool', 'Dépenses'], plus: ['menu', 'Plus'] };
+const onglets = () => admin() ? ['accueil', 'logements', 'finances', 'depenses', 'plus'] : gerant() ? ['accueil', 'logements', 'caisse', 'depenses', 'plus'] : ['accueil', 'logements', 'plus'];
+function navHtml() {
+  const L = onglets();
+  return `<div class="in" style="grid-template-columns:repeat(${L.length},1fr)">${L.map(k => `<button data-onglet="${k}">${ic(ONGLETS_TOUS[k][0])}<span>${ONGLETS_TOUS[k][1]}</span></button>`).join('')}</div>`;
+}
 
 function coquille() {
   $('#app').innerHTML = `
@@ -257,7 +272,7 @@ function coquille() {
   </div></header>
   <div class="ptr" id="ptr">Relâchez pour actualiser</div>
   <main id="vue"></main>
-  <nav class="tabs" aria-label="Navigation"><div class="in">${ONGLETS.map(([k, i, l]) => `<button data-onglet="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div></nav>`;
+  <nav class="tabs" aria-label="Navigation" id="nav">${navHtml()}</nav>`;
 }
 
 function majSync() {
@@ -270,15 +285,17 @@ function majSync() {
   el.className = 'sync ' + cls; el.lastElementChild.textContent = txt;
 }
 
-const TITRES = { accueil: 'Balibuno Houses', logements: 'Logements', finances: 'Finances', depenses: 'Dépenses', plus: 'Plus' };
+const TITRES = { accueil: 'Balibuno Houses', logements: 'Logements', finances: 'Finances', caisse: 'Ma caisse', depenses: 'Dépenses et recettes', plus: 'Plus' };
 const scrolls = {};
 
 function rendre() {
   if (!S.data || !$('#vue')) return;
+  if (!onglets().includes(S.onglet)) S.onglet = 'accueil';
+  const nv = $('#nav'); if (nv && nv.dataset.r !== role()) { nv.innerHTML = navHtml(); nv.dataset.r = role(); }
   $$('nav.tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.onglet === S.onglet ? 'page' : 'false'));
-  const sous = S.onglet === 'accueil' ? `<small>${esc(S.P.bailleurNom || (S.moi && S.moi.nom) || '')}</small>` : '';
+  const sous = S.onglet === 'accueil' && S.moi ? `<small>${esc(S.moi.nom)}${S.moi.fonction ? ' · ' + esc(S.moi.fonction) : ''}</small>` : '';
   $('#titre').innerHTML = esc(TITRES[S.onglet]) + sous;
-  const v = { accueil: vAccueil, logements: vLogements, finances: vFinances, depenses: vDepenses, plus: vPlus }[S.onglet];
+  const v = { accueil: vAccueil, logements: vLogements, finances: vFinances, caisse: vCaisse, depenses: vDepenses, plus: vPlus }[S.onglet];
   const foc = document.activeElement && document.activeElement.id;
   const pos = foc && document.activeElement.selectionStart;
   $('#vue').innerHTML = v();
@@ -306,6 +323,14 @@ function vAccueil() {
   const proche = baux.filter(b => ['du', 'bientot'].includes(S.calc[b.id].etat))
     .sort((a, b) => cleProche(a) < cleProche(b) ? -1 : 1);
   const totRet = retard.reduce((s, b) => s + S.calc[b.id].arrieres, 0);
+  const lim = U.ajouterJours(S.auj, +S.P.joursFinBail || 30);
+  const fins = bauxActifs().filter(b => b.finPrevue && b.finPrevue <= lim).sort((a, b) => a.finPrevue < b.finPrevue ? -1 : 1);
+  if (invite()) return `${bannieres()}
+  <div class="kpis k2">
+    <div class="kpi ${g.arrieres ? 'ko' : 'ok'}"><small>Arriérés</small><b>${esc(money(g.arrieres))}</b></div>
+    <div class="kpi"><small>Occupation</small><b>${g.occupes}/${g.logements}</b></div></div>
+  <section class="sec"><div class="hd"><h2>En retard</h2></div>${retard.length ? `<div class="list">${retard.map(b => ligneRappel(b, 'retard')).join('')}</div>` : vide('check', 'Aucun retard', '')}</section>
+  <section class="sec"><div class="hd"><h2>À encaisser bientôt</h2></div>${proche.length ? `<div class="list">${proche.map(b => ligneRappel(b, 'proche')).join('')}</div>` : vide('cash', 'Rien dans les prochains jours', '')}</section>`;
   return `
   ${bannieres()}
   <section class="hero">
@@ -319,6 +344,7 @@ function vAccueil() {
     <div class="kpi"><small>Occupation</small><b>${g.occupes}/${g.logements}</b></div>
     <div class="kpi"><small>Encaissé ce mois</small><b>${esc(money(g.encaisse))}</b></div>
   </div>
+  ${ligneTaux()}
   <div class="quick">
     <button data-a="paiement">${ic('cash')}Encaisser</button>
     <button data-a="depense">${ic('minus')}Dépense</button>
@@ -333,7 +359,19 @@ function vAccueil() {
     <div class="hd"><h2>À encaisser bientôt</h2></div>
     ${proche.length ? `<div class="list">${proche.map(b => ligneRappel(b, 'proche')).join('')}</div>`
       : vide('cash', 'Rien dans les prochains jours', `Aucune échéance dans les ${esc(S.P.joursAvant)} jours à venir.`)}
-  </section>`;
+  </section>
+  ${fins.length ? `<section class="sec"><div class="hd"><h2>Fins de bail proches</h2></div><div class="list">${fins.map(b => {
+    const j = U.ecartJours(b.finPrevue, S.auj);
+    return `<button class="item" data-a="ficheBail" data-id="${esc(b.id)}"><div class="av soon">${ic('doc')}</div><div class="tx"><b>${esc(b.locataire)}</b><span>${esc(nomLog(b.logementId))}</span><span class="${j < 0 ? 'et-ko' : 'et-soon'}" style="font-weight:600;color:${j < 0 ? 'var(--ko)' : 'var(--soon)'}">${j < 0 ? 'Bail expiré depuis ' + (-j) + ' j' : j === 0 ? "Fin aujourd'hui" : 'Fin le ' + esc(dFr(b.finPrevue)) + ' · J-' + j}</span></div></button>`;
+  }).join('')}</div></section>` : ''}`;
+}
+
+/** Taux du jour, en petit sous les chiffres clés. Un administrateur le modifie d'un appui. */
+function ligneTaux() {
+  const t = +S.P.tauxCDF || 0, maj = S.P.tauxMaj || '';
+  const vieux = !maj || U.ecartJours(S.auj, maj) > 7;
+  const txt = t ? `Taux du jour : 1 $ = ${t.toLocaleString('fr-FR')} FC${maj ? ' · mis à jour le ' + dFr(maj) : ''}` : 'Taux du jour non renseigné';
+  return `<${admin() ? 'button data-a="taux"' : 'div'} class="taux ${vieux ? 'vieux' : ''}">${ic('cash')}<span>${esc(txt)}${vieux && t ? ' · à vérifier' : ''}</span>${admin() ? ic('edit') : ''}</${admin() ? 'button' : 'div'}>`;
 }
 const cleProche = b => { const c = S.calc[b.id]; return c.etat === 'du' ? '0' : c.prochaine.ech; };
 
@@ -348,7 +386,7 @@ function ligneRappel(b, mode) {
     <div class="tx"><b>${esc(b.locataire)}</b><span>${esc(nomLog(b.logementId))}</span><span class="et-${av}">${esc(det)}</span></div>
     <div class="am num">${esc(money(mt))}</div>
     <div class="acts">
-      ${b.telephone ? `<button class="icb wa" data-a="relancer" data-id="${esc(b.id)}" aria-label="Relancer ${esc(b.locataire)} par WhatsApp">${ic('wa')}</button>` : ''}
+      ${b.telephone && !invite() ? `<button class="icb wa" data-a="relancer" data-id="${esc(b.id)}" aria-label="Relancer ${esc(b.locataire)} par WhatsApp">${ic('wa')}</button>` : ''}
       ${peutEcrire('Paiements') ? `<button class="icb" data-a="paiement" data-bail="${esc(b.id)}" aria-label="Encaisser">${ic('plus')}</button>` : ''}
     </div></div>`;
 }
@@ -439,7 +477,7 @@ function vFinances() {
   return `${navPeriode()}
   <section class="hero"><div class="lbl">Résultat net ${S.mode === 'mois' ? 'du mois' : "de l'année"}</div>
     <div class="big">${esc(money(g.net))}</div>
-    <div class="sub">${esc(money(g.encaisse))} encaissés − ${esc(money(g.depenses))} de dépenses</div></section>
+    <div class="sub">${esc(money(g.encaisse))} encaissés${g.recettes ? ' + ' + esc(money(g.recettes)) + ' d\'autres recettes' : ''} − ${esc(money(g.depenses))} de dépenses</div></section>
   <div class="kpis k4">
     <div class="kpi"><small>Loyers attendus</small><b>${esc(money(g.attendu))}</b></div>
     <div class="kpi ${g.taux != null && g.taux >= .9 ? 'ok' : ''}"><small>Recouvrement</small><b>${taux}</b></div>
@@ -458,7 +496,39 @@ function vFinances() {
     <div class="legend2"><span style="--c:var(--accent)">Encaissé</span><span style="--c:var(--warn)">Dépenses</span></div></div></section>
   ${deb.length ? `<section class="sec"><div class="hd"><h2>Principaux impayés</h2></div><div class="list">${deb.map(ligneBail).join('')}</div></section>` : ''}
   <section class="sec"><div class="hd"><h2>Paiements reçus</h2>${peutEcrire('Paiements') ? `<button class="btn sm" data-a="paiement">${ic('plus')}Paiement</button>` : ''}</div>
-    ${pays.length ? `<div class="list">${pays.map(lignePaiement).join('')}</div>` : vide('cash', 'Aucun paiement', 'Rien d\'encaissé sur cette période.')}</section>`;
+    ${pays.length ? `<div class="list">${pays.map(lignePaiement).join('')}</div>` : vide('cash', 'Aucun paiement', 'Rien d\'encaissé sur cette période.')}</section>
+  ${gerants().length ? `<section class="sec"><div class="hd"><h2>Caisse des gérants</h2></div><div class="list">${gerants().map(gp => {
+    const k = M.caisse(D, gp.id);
+    return `<button class="item" data-a="ficheCaisse" data-id="${esc(gp.id)}"><div class="av">${esc(initiales(gp.nom))}</div><div class="tx"><b>${esc(gp.nom)}</b><span>Encaissé ${esc(money(k.encaisse))} · remis ${esc(money(k.remis))}</span></div><div class="am num">${esc(money(k.solde))}<small>détenu</small></div></button>`;
+  }).join('')}</div></section>` : ''}
+  <section class="sec"><button class="btn sec2 full" data-a="export">${ic('dl')}Exporter l'année ${esc(S.per.slice(0, 4))} (Excel)</button></section>`;
+}
+
+/* ============================== Caisse ============================== */
+function vCaisse() {
+  const k = M.caisse(donneesMoteur(), S.moi.id);
+  return `<section class="hero"><div class="lbl">Argent que je détiens</div><div class="big">${esc(money(k.solde))}</div>
+    <div class="sub">à remettre au propriétaire</div></section>
+  <div class="kpis"><div class="kpi"><small>Encaissé</small><b>${esc(money(k.encaisse))}</b></div><div class="kpi"><small>Dépenses payées</small><b>${esc(money(k.depenses))}</b></div><div class="kpi"><small>Remis</small><b>${esc(money(k.remis))}</b></div></div>
+  <div class="quick" style="grid-template-columns:1fr"><button data-a="remise">${ic('cash')}Déclarer une remise au propriétaire</button></div>
+  <section class="sec"><div class="hd"><h2>Mouvements</h2></div>${listeMouvements(k)}</section>`;
+}
+function listeMouvements(k) {
+  if (!k.mouvements.length) return vide('cash', 'Aucun mouvement', 'Les encaissements, dépenses et remises apparaîtront ici.');
+  const lib = { paiement: 'Loyer encaissé', recette: 'Autre recette', depense: 'Dépense payée', remise: 'Remise au propriétaire' };
+  return `<div class="list">${k.mouvements.slice(0, 150).map(m => {
+    const r = m.ref, b = r.bailId ? BX[r.bailId] : null;
+    const det = m.type === 'paiement' ? (b ? b.locataire : '') + ' · ' + r.mode : m.type === 'remise' ? (r.mode || '') : (r.libelle || r.categorie || '');
+    const act = m.type === 'paiement' ? 'fichePaiement' : m.type === 'depense' ? 'ficheDepense' : m.type === 'recette' ? 'ficheRecette' : 'ficheRemise';
+    return `<button class="item" data-a="${act}" data-id="${esc(r.id)}"><div class="av ${m.montant >= 0 ? 'ok' : 'du'}">${ic(m.montant >= 0 ? 'plus' : 'minus')}</div><div class="tx"><b>${lib[m.type]}</b><span>${esc(dCourt(m.date))} · ${esc(det)}${r._attente ? ' · en attente d\'envoi' : ''}</span></div><div class="am num" style="color:${m.montant >= 0 ? 'var(--ok)' : 'inherit'}">${m.montant >= 0 ? '+' : '−'}${esc(money(Math.abs(m.montant)))}</div></button>`;
+  }).join('')}</div>`;
+}
+function ficheCaisse(id) {
+  const p = S.equipe.find(x => x.id === id); if (!p) return;
+  const k = M.caisse(donneesMoteur(), id);
+  ouvrir('Caisse<small>' + esc(p.nom) + '</small>', `<div class="due"><div><div class="mut small">Détenu à ce jour</div><b>${esc(money(k.solde))}</b></div><button class="btn" data-a="rem">${ic('cash')}Remise reçue</button></div>
+    <div class="box"><div class="kv"><span>Encaissé</span><b>${esc(money(k.encaisse))}</b></div><div class="kv"><span>Dépenses payées</span><b>${esc(money(k.depenses))}</b></div><div class="kv"><span>Remis au propriétaire</span><b>${esc(money(k.remis))}</b></div></div>
+    <h4>Mouvements</h4>${listeMouvements(k)}`, { acts: { rem: () => remplacerPar(() => formRemise(null, id)) } });
 }
 
 function lignePaiement(p) {
@@ -501,11 +571,14 @@ function vDepenses() {
   <div class="choices" style="margin-bottom:12px"><button data-a="filtreImm" data-v="" aria-pressed="${!S.filtreImm}">Tous</button>${immeubles().map(i => `<button data-a="filtreImm" data-v="${esc(i.id)}" aria-pressed="${S.filtreImm === i.id}">${esc(i.nom)}</button>`).join('')}</div>
   <div class="kpis k2"><div class="kpi"><small>À la charge du bailleur</small><b>${esc(money(tot))}</b></div><div class="kpi"><small>Refacturé aux locataires</small><b>${esc(money(fac))}</b></div></div>
   ${cl.length ? `<section class="sec"><div class="hd"><h2>Par catégorie</h2></div><div class="card pad bars">${cl.map(([c, v]) => `<div class="r"><span>${esc(c)}</span><b class="num">${esc(money(v))}</b><div class="b"><i style="width:${v / tot * 100}%"></i></div></div>`).join('')}</div></section>` : ''}
-  <section class="sec"><div class="hd"><h2>Détail</h2>${peutEcrire('Depenses') ? `<button class="btn sm" data-a="depense">${ic('plus')}Dépense</button>` : ''}</div>
+  ${peutEcrire('Depenses') ? `<div class="row-btns" style="margin-top:14px"><button class="btn" data-a="depense">${ic('minus')}Dépense</button><button class="btn sec2" data-a="recette">${ic('plus')}Autre recette</button></div>` : ''}
+  <section class="sec"><div class="hd"><h2>Dépenses</h2></div>
     ${L.length ? `<div class="list">${L.map(x => `<button class="item" data-a="ficheDepense" data-id="${esc(x.id)}"><div class="av du">${ic('tool')}</div>
       <div class="tx"><b>${esc(x.libelle || x.categorie)}</b><span>${esc(dCourt(x.date))} · ${esc(x.logementId ? nomLog(x.logementId) : ((IM[x.immeubleId] || {}).nom || '') + ' · tout l\'immeuble')}</span></div>
-      <div class="am num">${esc(money(x.montant))}${x.charge === 'locataire' ? '<small>au locataire</small>' : `<small>${esc(x.categorie)}</small>`}</div></button>`).join('')}</div>`
-      : vide('tool', 'Aucune dépense', 'Rien sur cette période.')}</section>`;
+      <div class="am num">${esc(money(x.montant))}${x.charge === 'locataire' ? '<small>au locataire</small>' : x.factureId ? '<small>refacturée</small>' : `<small>${esc(x.categorie)}</small>`}</div></button>`).join('')}</div>`
+      : vide('tool', 'Aucune dépense', 'Rien sur cette période.')}</section>
+  ${(() => { const R = S.data.Recettes.filter(x => !x.annule && String(x.date).startsWith(k) && (!S.filtreImm || x.immeubleId === S.filtreImm)).sort((a, b) => a.date < b.date ? 1 : -1);
+    return R.length ? `<section class="sec"><div class="hd"><h2>Autres recettes</h2><span class="mut small num">${esc(money(R.reduce((t, x) => t + (+x.montant || 0), 0)))}</span></div><div class="list">${R.map(x => `<button class="item" data-a="ficheRecette" data-id="${esc(x.id)}"><div class="av ok">${ic('plus')}</div><div class="tx"><b>${esc(x.libelle)}</b><span>${esc(dCourt(x.date))} · ${esc(x.logementId ? nomLog(x.logementId) : (IM[x.immeubleId] || {}).nom || '')}</span></div><div class="am num">${esc(money(x.montant))}${x.devise === 'CDF' ? `<small>${esc(fc(x.montantDevise))}</small>` : ''}</div></button>`).join('')}</div></section>` : ''; })()}`;
 }
 
 /* ============================== Plus ============================== */
@@ -517,19 +590,22 @@ function vPlus() {
   const it = (a, i, t, s, x = '') => `<button class="item" data-a="${a}" ${x}>${ic(i)}<div class="tx"><b>${t}</b><span>${s}</span></div>${ic('right', 'faint')}</button>`;
   return `
   <div class="card pad prof" style="margin-bottom:16px"><div class="av">${esc(initiales(S.moi && S.moi.nom))}</div>
-    <div><b>${esc(S.moi && S.moi.nom)}</b><span class="mut small">${{ proprietaire: 'Propriétaire', gerant: 'Gérant', lecture: 'Consultation' }[role()]}</span></div></div>
+    <div style="flex:1"><b>${esc(S.moi && S.moi.nom)}</b><span class="mut small">${esc(S.moi && S.moi.fonction ? S.moi.fonction + ' · ' : '')}${ROLES[role()]}${S.moi && S.moi.immeubles && S.moi.immeubles.length ? ' · ' + S.moi.immeubles.map(i => (IM[i] || {}).nom).filter(Boolean).join(', ') : ''}</span></div>
+    <button class="btn sec2 sm" data-a="profil">${ic('edit')}Profil</button></div>
   <div class="list">
     ${it('sous', 'users', 'Locataires et contrats', 'Actuels et anciens, soldes', 'data-v="locataires"')}
-    ${it('sous', 'chat', 'Journal des échanges', 'Messages envoyés aux locataires', 'data-v="journal"')}
+    ${invite() ? '' : it('sous', 'chat', 'Journal des échanges', 'Messages envoyés aux locataires', 'data-v="journal"')}
   </div>
   ${admin() ? `<h4>Administration</h4><div class="list">
     ${it('reglages', 'gear', 'Réglages et alertes', S.P.alertesActives === 'non' ? 'Alertes désactivées' : 'Alertes chaque jour à ' + esc(S.P.heureAlerte) + ' h')}
-    ${it('acces', 'key', 'Accès et liens de connexion', 'Téléphones connectés, gérants')}
+    ${it('taux', 'cash', 'Taux du jour', '1 $ = ' + (+S.P.tauxCDF || 0).toLocaleString('fr-FR') + ' FC · historique')}
+    ${it('acces', 'key', 'Accès et équipe', 'Administrateurs, gérants, invités')}
     ${it('import', 'upload', 'Importer la fiche Excel', 'Immeubles, logements, locataires')}
     ${it('sous', 'hist', 'Historique des modifications', 'Qui a fait quoi, et quand', 'data-v="historique"')}
     ${S.sheetUrl ? `<a class="item" href="${esc(S.sheetUrl)}" target="_blank" rel="noopener">${ic('sheet')}<div class="tx"><b>Ouvrir le classeur de données</b><span>Google Sheets, sauvegardé chaque semaine</span></div>${ic('right', 'faint')}</a>` : ''}
   </div>` : ''}
   <h4>Application</h4><div class="list">
+    ${it('pin', 'key', 'Code secret de cet appareil', LS.get('pin', '') ? 'Activé · demandé à l\'ouverture' : 'Désactivé')}
     ${it('theme', 'moon', 'Apparence', { auto: 'Automatique', light: 'Clair', dark: 'Sombre' }[LS.get('theme', 'auto')] || 'Automatique')}
     ${S.defer ? it('installer', 'install', "Installer l'application", "Icône sur l'écran d'accueil") : ''}
     ${it('sous', 'help', 'Aide', "Mode d'emploi", 'data-v="aide"')}
@@ -640,6 +716,66 @@ const lireForm = f => Object.fromEntries(new FormData(f));
 const erreur = (f, t) => { let e = f.querySelector('.err'); if (!e) { e = document.createElement('p'); e.className = 'err'; f.querySelector('.actions').before(e); } e.textContent = t; e.scrollIntoView({ block: 'nearest' }); };
 function choixImmeuble(nom, sel) { return `<select name="${nom}" id="f_${nom}" required>${immeubles().map(i => opt(i.id, i.nom, sel)).join('')}</select>`; }
 
+
+/* ---------- Montant en dollars ou en francs congolais ---------- */
+const DEV = { m: 'montant', d: 'devise', md: 'montantDevise', t: 'taux' };
+const DEV_CAU = { m: 'cautionMontant', d: 'cautionDevise', md: 'cautionMontantDevise', t: 'cautionTaux' };
+function champDevise(lbl, v, k = DEV, extra = '') {
+  const dev = v[k.d] === 'CDF' ? 'CDF' : 'USD', taux = +(v[k.t] || S.P.tauxCDF || 0);
+  return `<div class="fld dev" data-k="${k.m}"><label>${lbl}</label>
+    <div class="choices" style="margin-bottom:8px"><button type="button" data-a="dev" data-v="USD" aria-pressed="${dev === 'USD'}">Dollars</button><button type="button" data-a="dev" data-v="CDF" aria-pressed="${dev === 'CDF'}">Francs congolais</button></div>
+    <input type="hidden" name="${k.d}" value="${dev}">
+    <div class="zU" ${dev === 'CDF' ? 'hidden' : ''}>${mont(k.m, v[k.m], extra)}</div>
+    <div class="zC" ${dev === 'CDF' ? '' : 'hidden'}>${admin() ? `<div class="g2">${mont(k.md, v[k.md], '', 'FC')}${mont(k.t, taux, '', 'Taux')}</div>` : `${mont(k.md, v[k.md], '', 'FC')}<input type="hidden" name="${k.t}" value="${esc(taux)}">`}
+      <p class="hint conv"></p></div></div>`;
+}
+function majConversion(z) {
+  const f = z.closest('form'), m = z.dataset.k, k = m === 'cautionMontant' ? DEV_CAU : DEV;
+  const md = +f[k.md].value, t = +f[k.t].value, el = z.querySelector('.conv');
+  if (el) el.textContent = md && t ? '≈ ' + money(md / t) + ' au taux de ' + t.toLocaleString('fr-FR') + ' FC pour 1 $' + (admin() ? '' : ' (taux du jour)') : (t ? 'Taux du jour : 1 $ = ' + t.toLocaleString('fr-FR') + ' FC' : 'Le taux du jour n\'est pas renseigné.');
+}
+/** Lit un montant saisi : renvoie { montant (en $), devise, montantDevise, taux } ou une erreur. */
+function lireDevise(f, k = DEV) {
+  const dev = f[k.d].value;
+  if (dev === 'CDF') {
+    const md = +f[k.md].value, t = +f[k.t].value;
+    if (!(md > 0)) return { erreur: 'Indiquez le montant en francs.' };
+    if (!(t > 0)) return { erreur: 'Le taux du jour n\'est pas renseigné (Accueil › Taux du jour).' };
+    return { [k.m]: r2(md / t), [k.d]: 'CDF', [k.md]: md, [k.t]: t };
+  }
+  const m = +f[k.m].value;
+  return { [k.m]: m > 0 ? r2(m) : 0, [k.d]: 'USD', [k.md]: '', [k.t]: '' };
+}
+const affDevise = (o, k = DEV) => esc(money(o[k.m])) + (o[k.d] === 'CDF' ? ` <span class="mut">(${esc(fc(o[k.md]))} à ${esc(o[k.t])})</span>` : '');
+
+/* ---------- Photo (justificatif, document) ---------- */
+const champPhoto = (val, lbl = 'Photo du justificatif') => `<div class="fld"><label>${lbl}<span class="aide">(facultatif)</span></label>
+  <input type="hidden" name="photo" value="${esc(val || '')}">
+  <div class="ph">${val ? `<a href="${esc(val)}" target="_blank" rel="noopener" class="btn ghost sm">${ic('doc')}Voir la photo</a>` : ''}
+  <label class="btn sec2 sm" style="margin:0">${ic('upload')}<span class="txt">${val ? 'Remplacer' : 'Prendre ou choisir une photo'}</span><input type="file" accept="image/*" hidden data-photo></label></div></div>`;
+async function compresser(fichier) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(fichier); });
+  const max = 1600, r = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.72).split(',')[1];
+}
+async function envoyerPhoto(input) {
+  const f = input.files[0]; if (!f) return;
+  const zone = input.closest('.fld'), cible = zone.querySelector('input[name=photo]'), txt = input.closest('label').querySelector('.txt');
+  const avant = txt.textContent; txt.textContent = 'Envoi de la photo…';
+  try {
+    const b64 = await compresser(f);
+    const j = await enDirect('photo', { nom: (f.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg', base64: b64 });
+    if (cible) cible.value = j.fichier.url;
+    if (input._apres) input._apres(j.fichier.url);
+    const a = zone.querySelector('.ph a'); if (a) a.remove();
+    zone.querySelector('.ph').insertAdjacentHTML('afterbegin', `<a href="${esc(j.fichier.url)}" target="_blank" rel="noopener" class="btn ghost sm">${ic('check')}Photo jointe</a>`);
+    txt.textContent = 'Remplacer';
+  } catch (e) { txt.textContent = avant; }
+  input.value = '';
+}
+
 /* ============================== Fiche locataire ============================== */
 function ficheBail(id) {
   const b = BX[id]; if (!b) return;
@@ -665,7 +801,7 @@ function corpsFicheBail(b, c) {
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${chip(c.etat)}${c.retardJours ? `<span class="mut small">${c.retardJours} jours de retard</span>` : ''}</div>
   <div class="contact">
     ${tel ? `<a href="tel:+${esc(tel)}">${ic('phone')}Appeler</a><a class="wa" href="https://wa.me/${esc(tel)}" target="_blank" rel="noopener">${ic('wa')}WhatsApp</a>` : '<button disabled>' + ic('phone') + 'Pas de n°</button><span></span>'}
-    <button data-a="msg">${ic('chat')}Message</button>
+    ${invite() ? '<span></span>' : `<button data-a="msg">${ic('chat')}Message</button>`}
   </div>
   <div class="due"><div><div class="mut small">Reste dû à ce jour</div><b style="color:${c.arrieres ? 'var(--ko)' : 'var(--ok)'}">${esc(money(c.arrieres))}</b></div>
     ${b.statut !== 'termine' && peutEcrire('Paiements') ? `<button class="btn" data-a="paye">${ic('cash')}Encaisser</button>` : ''}</div>
@@ -674,6 +810,7 @@ function corpsFicheBail(b, c) {
     <div class="kv"><span>Jour limite</span><b>le ${esc(b.jourLimite || 5)} ${(S.P.terme || 'echu') === 'echu' ? 'du mois suivant' : 'du mois'}</b></div>
     ${c.prochaine ? `<div class="kv"><span>Prochaine échéance</span><b>${esc(dFr(c.prochaine.ech))}</b></div><div class="kv"><span>Montant de cette échéance</span><b>${esc(money(c.prochaine.montant))}</b></div>` : ''}
     ${c.avance ? `<div class="kv"><span>Avance</span><b style="color:var(--ok)">${esc(money(c.avance))}</b></div>` : ''}
+    ${c.totalAvoirs ? `<div class="kv"><span>Avoirs accordés</span><b>${esc(money(c.totalAvoirs))}</b></div>` : ''}
     <div class="kv"><span>Caution</span><b>${esc(money(b.cautionMontant))}</b></div>
     ${b.statut === 'termine' ? `<div class="kv"><span>Caution rendue</span><b>${esc(money(b.cautionRendue))}</b></div>` : ''}
     <div class="kv"><span>Entrée</span><b>${esc(dFr(b.debut))}</b></div>
@@ -682,7 +819,7 @@ function corpsFicheBail(b, c) {
     ${b.telephone2 ? `<div class="kv"><span>2e téléphone</span><b>${esc(b.telephone2)}</b></div>` : ''}
     ${b.email ? `<div class="kv"><span>E-mail</span><b>${esc(b.email)}</b></div>` : ''}
   </div>
-  <div class="row-btns"><button class="btn sec2 sm" data-a="releve">${ic('doc')}Relevé PDF</button>${admin() || peutEcrire('Baux') ? `<button class="btn sec2 sm" data-a="plusBail">${ic('dots')}Plus d'actions</button>` : ''}</div>
+  <div class="row-btns">${invite() ? '' : `<button class="btn sec2 sm" data-a="releve">${ic('doc')}Relevé PDF</button>`}${admin() || peutEcrire('Baux') ? `<button class="btn sec2 sm" data-a="plusBail">${ic('dots')}Plus d'actions</button>` : ''}</div>
   ${b.notes ? `<h4>Notes</h4><p class="mut">${esc(b.notes)}</p>` : ''}
   ${b.etatDesLieux ? `<h4>État des lieux de sortie</h4><p class="mut">${esc(b.etatDesLieux)}</p>` : ''}
   <h4>Relevé de compte</h4>
@@ -691,6 +828,9 @@ function corpsFicheBail(b, c) {
   </tbody></table></div>
   <h4>Paiements (${pays.length}) · ${esc(money(c.totalPaye))}</h4>
   ${pays.length ? `<div class="list">${pays.map(lignePaiement).join('')}</div>` : '<p class="mut">Aucun paiement.</p>'}
+  ${(() => { const F = S.data.Factures.filter(f => f.bailId === b.id && !f.annule).sort((a, x) => a.date < x.date ? 1 : -1);
+    return F.length ? `<h4>Factures et avoirs</h4><div class="list">${F.map(f => `<button class="item" data-a="ficheFacture" data-id="${esc(f.id)}"><div class="av ${f.type === 'avoir' ? 'ok' : 'du'}">${ic(f.type === 'avoir' ? 'minus' : 'doc')}</div><div class="tx"><b>${esc(f.type === 'avoir' ? 'Avoir' : f.nature)}${f.libelle ? ' · ' + esc(f.libelle) : ''}</b><span>${esc(dFr(f.date))}${f._attente ? ' · en attente d\'envoi' : ''}</span></div><div class="am num">${f.type === 'avoir' ? '−' : ''}${esc(money(f.montant))}</div></button>`).join('')}</div>` : ''; })()}
+  ${(() => { const Ds = documentsBail(b); return Ds.length ? `<h4>Documents</h4><div class="list">${Ds.map(x => `<a class="item" href="${esc(x.url)}" target="_blank" rel="noopener"><div class="av">${ic('doc')}</div><div class="tx"><b>${esc(x.nom)}</b><span>${esc(dFr(x.date))}</span></div>${ic('right', 'faint')}</a>`).join('')}</div>` : ''; })()}
   ${L.length > 1 ? `<h4>Historique du loyer</h4><div class="list">${L.map(l => `<div class="item" style="cursor:default"><div class="tx"><b>À partir de ${esc(moisFr(l.dateEffet))}</b><span>${esc(l.motif || '')}</span></div><div class="am num">${esc(money(r2((+l.loyer || 0) + (+l.charges || 0))))}</div></div>`).join('')}</div>` : ''}
   ${jr.length ? `<h4>Derniers échanges</h4><div class="list">${jr.map(j => `<div class="item" style="cursor:default"><div class="tx"><b>${esc(j.objet)}</b><span>${esc(dFr(String(j.quand).slice(0, 10)))} · ${esc(j.canal)}</span></div></div>`).join('')}</div>` : ''}`;
 }
@@ -699,15 +839,19 @@ function menuBail(id) {
   const b = BX[id], actif = b.statut !== 'termine';
   const it = (a, i, t, s) => `<button class="item" data-a="${a}">${ic(i)}<div class="tx"><b>${t}</b><span>${s}</span></div></button>`;
   ouvrir('Actions · ' + esc(b.locataire), `<div class="list">
-    ${it('modif', 'edit', 'Modifier le bail', 'Coordonnées, jour limite, caution, notes')}
+    ${peutEcrire('Factures') ? it('fac', 'doc', 'Facturer au locataire', 'Eau, électricité, réparation, autre…') : ''}
+    ${admin() ? it('avoir', 'minus', 'Avoir au locataire', 'Remise, travaux payés par le locataire…') : ''}
+    ${it('modif', 'edit', admin() ? 'Modifier le bail' : 'Modifier les coordonnées', admin() ? 'Coordonnées, jour limite, caution, notes' : 'Téléphone, e-mail, notes')}
+    ${admin() ? it('doc', 'upload', 'Ajouter un document', 'Contrat, pièce d\'identité… (photo)') : ''}
     ${admin() && actif ? it('loyer', 'cash', 'Changer le loyer', 'Hausse ou baisse avec date d\'effet') : ''}
-    ${peutEcrire('Depenses') && actif ? it('frais', 'tool', 'Frais à la charge du locataire', 'Casse, réparation, facture…') : ''}
     ${admin() && actif ? it('fin', 'out', 'Fin de contrat', 'État des lieux, retenues, caution') : ''}
     ${!actif ? it('decompte', 'doc', 'Décompte de sortie (PDF)', 'À renvoyer au locataire') : ''}
   </div>`, { acts: {
     modif: () => remplacerPar(() => formBail(id)),
     loyer: () => remplacerPar(() => formLoyer(id)),
-    frais: () => remplacerPar(() => formDepense(null, { logementId: b.logementId, charge: 'locataire' })),
+    fac: () => remplacerPar(() => formFacture(id, 'facture')),
+    avoir: () => remplacerPar(() => formFacture(id, 'avoir')),
+    doc: () => remplacerPar(() => ajouterDocument(id)),
     fin: () => remplacerPar(() => formFin(id)),
     decompte: () => { const k = decompteDepuisBail(b); decomptePDF(id, k); }
   } });
@@ -810,7 +954,7 @@ function formBail(id, logId) {
     <div class="g2">${champ("Date d'entrée", inp('debut', v.debut, 'type="date" required'))}${champ('Fin prévue', inp('finPrevue', v.finPrevue, 'type="date"'))}</div>
     ${b ? '' : `<div class="g2">${champ('Loyer mensuel', mont('loyer', l0.loyerRef || '', 'required'))}${champ('Charges mensuelles', mont('charges', 0))}</div>`}
     ${champ('Jour limite de paiement', inp('jourLimite', v.jourLimite, 'type="number" inputmode="numeric" min="1" max="28" required'), (S.P.terme || 'echu') === 'echu' ? 'du mois suivant le mois occupé' : 'du mois en cours')}
-    ${champ('Caution versée', mont('cautionMontant', v.cautionMontant))}
+    ${champDevise('Caution versée', v, DEV_CAU)}
     <div class="choices" style="margin-top:8px" aria-label="Caution en mois de loyer"><button type="button" data-a="cm" data-v="1">1 mois</button><button type="button" data-a="cm" data-v="2">2 mois</button><button type="button" data-a="cm" data-v="3">3 mois</button><button type="button" data-a="cm" data-v="6">6 mois</button></div>
     <h4>Situation des paiements</h4>
     ${b ? `${champ('Loyers calculés à partir du mois de', inp('suiviDepuis', v.suiviDepuis || String(v.debut || '').slice(0, 7), 'type="month" required'), 'premier mois de loyer à payer')}
@@ -832,6 +976,8 @@ function formBail(id, logId) {
       const f = el.closest('form');
       const m = b ? c.mensuel : (+f.loyer.value || 0) + (+f.charges.value || 0);
       if (!m) return toast("Indiquez d'abord le loyer.", 'err');
+      const z = f.querySelector('.dev[data-k=cautionMontant]');
+      f.cautionDevise.value = 'USD'; $$('[data-a=dev]', z).forEach(x => x.setAttribute('aria-pressed', x.dataset.v === 'USD')); z.querySelector('.zU').hidden = false; z.querySelector('.zC').hidden = true;
       f.cautionMontant.value = r2(m * +d.v);
     } }, monter: f => {
     const form = $('form', f);
@@ -854,6 +1000,7 @@ function formBail(id, logId) {
     if (form.suiviDepuis) form.suiviDepuis.addEventListener('input', () => { suiviTouche = true; });
     form.debut.addEventListener('change', () => { if (form.suiviDepuis && !suiviTouche && form.debut.value) form.suiviDepuis.value = form.debut.value.slice(0, 7); });
     form.addEventListener('input', () => form._apercu());
+    majConversion($('.dev', f));
     form.addEventListener('change', () => form._apercu());
     form._apercu();
     form.onsubmit = e => {
@@ -862,8 +1009,9 @@ function formBail(id, logId) {
       if (!d.debut) return erreur(form, "Indiquez la date d'entrée.");
       const jour = +d.jourLimite;
       if (!(jour >= 1 && jour <= 28)) return erreur(form, 'Le jour limite doit être entre 1 et 28.');
-      const base = { locataire: d.locataire.trim(), telephone: d.telephone.trim(), telephone2: d.telephone2.trim(), email: d.email.trim(), debut: d.debut,
-        finPrevue: d.finPrevue, jourLimite: jour, cautionMontant: +d.cautionMontant || 0, notes: d.notes };
+      const cau = lireDevise(form, DEV_CAU); if (cau.erreur && +form.cautionMontantDevise.value) return erreur(form, cau.erreur);
+      const base = Object.assign({ locataire: d.locataire.trim(), telephone: d.telephone.trim(), telephone2: d.telephone2.trim(), email: d.email.trim(), debut: d.debut,
+        finPrevue: d.finPrevue, jourLimite: jour, notes: d.notes }, cau.erreur ? { cautionMontant: 0, cautionDevise: 'USD', cautionMontantDevise: '', cautionTaux: '' } : cau);
       if (b) {
         if (!/^\d{4}-\d{2}$/.test(d.suiviDepuis || '')) return erreur(form, 'Indiquez le mois à partir duquel les loyers sont dus.');
         modifier([{ table: 'Baux', objet: Object.assign(nettoyer(b), base, situationSaisie(d, b)) }], 'Bail');
@@ -937,30 +1085,26 @@ function optionsBaux(sel) {
 }
 
 function formPaiement(id, bailId) {
-  if (!bauxActifs().length && !id) return toast("Créez d'abord un bail.", 'err');
+  if (!bauxActifs().length && !id) return toast("Il n'y a encore aucun bail.", 'err');
   const p = id ? PAY[id] : null;
   const bid = p ? p.bailId : bailId || '';
   const v = p || { bailId: bid, date: S.auj, mode: 'Espèces', devise: 'USD', affectation: 'auto' };
   const sugg = b => { const c = S.calc[b]; return c ? (c.arrieres || (c.prochaine ? c.prochaine.montant : c.mensuel)) : ''; };
-  const taux = +(v.taux || S.P.tauxCDF || 0);
+  if (!p) v.montant = sugg(bid);
   ouvrir(p ? 'Modifier le paiement' : 'Encaisser un paiement', `<form class="f" novalidate>
     ${champ('Locataire', `<select name="bailId" id="f_bailId" required>${bid ? '' : '<option value="">Choisir…</option>'}${optionsBaux(v.bailId)}</select>`)}
     <div class="box" id="infoDu" hidden></div>
-    <label>Montant reçu</label>
-    <div class="choices" style="margin-bottom:8px"><button type="button" data-a="dev" data-v="USD" aria-pressed="${v.devise !== 'CDF'}">Dollars</button><button type="button" data-a="dev" data-v="CDF" aria-pressed="${v.devise === 'CDF'}">Francs congolais</button></div>
-    <input type="hidden" name="devise" value="${esc(v.devise || 'USD')}">
-    <div id="zUSD" ${v.devise === 'CDF' ? 'hidden' : ''}>${mont('montant', p ? p.montant : sugg(bid), 'autofocus')}</div>
-    <div id="zCDF" ${v.devise === 'CDF' ? '' : 'hidden'}><div class="g2">${mont('montantDevise', v.montantDevise, '', 'FC')}${mont('taux', taux, '', 'Taux')}</div><p class="hint" id="conv"></p></div>
+    ${champDevise('Montant reçu', v, DEV, 'autofocus')}
     ${champ('Date', inp('date', v.date, 'type="date" required'))}
     <label>Mode de paiement</label>
     <div class="choices">${MODES.map(m => `<button type="button" data-a="mode" data-v="${esc(m)}" aria-pressed="${v.mode === m}">${esc(m)}</button>`).join('')}</div>
     <input type="hidden" name="mode" value="${esc(v.mode)}">
-    ${champ('Référence', inp('reference', v.reference, 'placeholder="N° de transaction, bordereau…" autocomplete="off"'))}
-    ${champ('Ce paiement règle', '<select name="affectation" id="f_affectation"></select>', 'Par défaut, les dettes les plus anciennes sont réglées en premier.')}
-    ${champ('Note', inp('note', v.note))}
+    ${champ('Référence', inp('reference', v.reference, 'placeholder="N° de transaction, bordereau…" autocomplete="off"'), 'facultatif')}
+    <details class="av" ${v.affectation && v.affectation !== 'auto' ? 'open' : ''}><summary>Options avancées</summary>
+      ${champ('Ce paiement règle', '<select name="affectation" id="f_affectation"></select>', 'par défaut, les dettes les plus anciennes d\'abord')}
+      ${champ('Note', inp('note', v.note))}</details>
     <div class="actions"><button class="btn">${ic('check')}Enregistrer</button>${p && admin() ? '<button type="button" class="btn dng" data-a="annul">Annuler ce paiement</button>' : ''}</div></form>`,
   { acts: {
-      dev: (d, el) => { const f = el.closest('form'); f.devise.value = d.v; $$('[data-a=dev]', f).forEach(x => x.setAttribute('aria-pressed', x === el)); $('#zUSD', f).hidden = d.v === 'CDF'; $('#zCDF', f).hidden = d.v !== 'CDF'; conv(f); },
       mode: (d, el) => { const f = el.closest('form'); f.mode.value = d.v; $$('[data-a=mode]', f).forEach(x => x.setAttribute('aria-pressed', x === el)); },
       annul: () => annulerPaiement(id)
     }, monter: f => {
@@ -970,32 +1114,24 @@ function formPaiement(id, bailId) {
       if (!b || !c) { box.hidden = true; form.affectation.innerHTML = opt('auto', 'Automatique'); return; }
       box.hidden = false;
       box.innerHTML = `<div class="kv"><span>Reste dû aujourd'hui</span><b style="color:${c.arrieres ? 'var(--ko)' : 'var(--ok)'}">${esc(money(c.arrieres))}</b></div>${c.prochaine ? `<div class="kv"><span>Prochaine échéance</span><b>${esc(dFr(c.prochaine.ech))} · ${esc(money(c.prochaine.montant))}</b></div>` : ''}`;
-      const mois = c.items.filter(it => it.type === 'loyer' && (it.reste > 0 || (p && p.affectation === it.mois))).slice(0, 14);
-      form.affectation.innerHTML = opt('auto', 'Automatique (le plus ancien d\'abord)', v.affectation) + mois.map(it => opt(it.mois, it.libelle + ' · reste ' + money(it.reste), v.affectation)).join('');
+      const ouverts = c.items.filter(it => (it.type === 'loyer' || it.type === 'facture') && (it.reste > 0 || (p && p.affectation === it.cle))).slice(0, 16);
+      form.affectation.innerHTML = opt('auto', 'Automatique (le plus ancien d\'abord)', v.affectation) + ouverts.map(it => opt(it.cle, it.libelle + ' · reste ' + money(it.reste), v.affectation)).join('');
     };
-    const conv = () => { const m = +form.montantDevise.value, t = +form.taux.value; $('#conv', f).textContent = m && t ? '≈ ' + money(m / t) + ' au taux de ' + t.toLocaleString('fr-FR') + ' FC pour 1 $' : 'Indiquez le montant en francs et le taux du jour.'; };
-    f._conv = conv;
-    form.montantDevise.oninput = conv; form.taux.oninput = conv; conv();
     sel.onchange = () => { info(); if (!p) form.montant.value = sugg(sel.value); };
-    info();
+    info(); majConversion($('.dev', f));
     form.onsubmit = e => {
       e.preventDefault(); const d = lireForm(form);
       if (!d.bailId) return erreur(form, 'Choisissez le locataire.');
-      let montant = +d.montant, extra = { devise: 'USD', montantDevise: '', taux: '' };
-      if (d.devise === 'CDF') {
-        if (!(+d.montantDevise > 0) || !(+d.taux > 0)) return erreur(form, 'Indiquez le montant en francs et le taux.');
-        montant = r2(+d.montantDevise / +d.taux); extra = { devise: 'CDF', montantDevise: +d.montantDevise, taux: +d.taux };
-      }
-      if (!(montant > 0)) return erreur(form, 'Indiquez le montant reçu.');
+      const m = lireDevise(form); if (m.erreur) return erreur(form, m.erreur);
+      if (!(m.montant > 0)) return erreur(form, 'Indiquez le montant reçu.');
       if (!d.date) return erreur(form, 'Indiquez la date.');
-      const obj = Object.assign(p ? nettoyer(p) : { id: uid() }, { bailId: d.bailId, date: d.date, montant, mode: d.mode, reference: d.reference.trim(), affectation: d.affectation || 'auto', note: d.note }, extra);
+      const obj = Object.assign(p ? nettoyer(p) : { id: uid(), encaissePar: S.moi.id, par: S.moi.nom, parFonction: S.moi.fonction || '' },
+        { bailId: d.bailId, date: d.date, mode: d.mode, reference: d.reference.trim(), affectation: d.affectation || 'auto', note: d.note || '' }, m);
       modifier([{ table: 'Paiements', objet: obj }], 'Paiement');
       if (p) { fermer(); toast('Paiement modifié'); return; }
       paiementEnregistre(obj.id);
     };
   } });
-  // Ajuste l'affichage de la conversion quand on bascule de devise.
-  function conv(f) { if (f && f.closest('.feuille') && f.closest('.feuille')._conv) f.closest('.feuille')._conv(); }
 }
 
 function paiementEnregistre(pid) {
@@ -1020,12 +1156,12 @@ function fichePaiement(id) {
       <div class="kv"><span>Logement</span><b>${esc(nomLog(b.logementId))}</b></div>
       <div class="kv"><span>Date</span><b>${esc(dFr(p.date))}</b></div>
       <div class="kv"><span>Montant</span><b>${esc(money(p.montant))}</b></div>
-      ${p.devise === 'CDF' ? `<div class="kv"><span>Reçu en francs</span><b>${esc(fc(p.montantDevise))} · taux ${esc(p.taux)}</b></div>` : ''}
+      ${p.devise === 'CDF' ? `<div class="kv"><span>Reçu en francs</span><b>${esc(fc(p.montantDevise))}</b></div><div class="kv"><span>Taux appliqué</span><b>1 $ = ${esc((+p.taux).toLocaleString('fr-FR'))} FC</b></div>` : ''}
       <div class="kv"><span>Mode</span><b>${esc(p.mode)}</b></div>
       ${p.reference ? `<div class="kv"><span>Référence</span><b>${esc(p.reference)}</b></div>` : ''}
       <div class="kv"><span>Affectation</span><b>${p.affectation && p.affectation !== 'auto' ? esc(moisFr(p.affectation)) : 'Automatique'}</b></div>
       ${p.note ? `<div class="kv"><span>Note</span><b>${esc(p.note)}</b></div>` : ''}
-      <div class="kv"><span>Saisi par</span><b>${esc(p.par || '—')}</b></div></div>
+      <div class="kv"><span>Encaissé par</span><b>${esc(nomPersonne(p.encaissePar) || p.par || '—')}${p.parFonction ? ' · ' + esc(p.parFonction) : ''}</b></div></div>
     <div class="row-btns"><button class="btn wa" data-a="pdf">${ic('share')}Reçu PDF</button>${peutEcrire('Paiements') && p.mode !== 'Caution' ? `<button class="btn sec2" data-a="mod">${ic('edit')}Modifier</button>` : ''}</div>
     ${admin() ? `<button class="btn dng full" style="margin-top:10px" data-a="annul">Annuler ce paiement</button>` : ''}`,
   { acts: { pdf: () => recuPDF(id), mod: () => remplacerPar(() => formPaiement(id)), annul: () => annulerPaiement(id) } });
@@ -1046,44 +1182,300 @@ async function annulerPaiement(id) {
 function formDepense(id, pre) {
   if (!immeubles().length) return toast("Ajoutez d'abord un immeuble.", 'err');
   const x = id ? DEP[id] : null;
-  const v = x || Object.assign({ date: S.auj, categorie: 'Entretien', charge: 'bailleur', devise: 'USD', immeubleId: S.filtreImm || immeubles()[0].id, logementId: '' }, pre || {});
+  const v = x || Object.assign({ date: S.auj, categorie: 'Entretien', devise: 'USD', immeubleId: S.filtreImm || immeubles()[0].id, logementId: '', payePar: gerant() ? S.moi.id : '' }, pre || {});
   if (v.logementId && LG[v.logementId]) v.immeubleId = LG[v.logementId].immeubleId;
-  ouvrir(x ? 'Modifier la dépense' : (v.charge === 'locataire' ? 'Frais à la charge du locataire' : 'Nouvelle dépense'), `<form class="f" novalidate>
+  const payeurs = [['', 'Le propriétaire']].concat(gerants().map(g => [g.id, 'Caisse de ' + g.nom]));
+  ouvrir(x ? 'Modifier la dépense' : 'Nouvelle dépense', `<form class="f" novalidate>
     <div class="g2">${champ('Immeuble', choixImmeuble('immeubleId', v.immeubleId))}${champ('Concerne', '<select name="logementId" id="f_logementId"></select>')}</div>
     ${champ('Description', inp('libelle', v.libelle, 'required placeholder="Ex. Remplacement de la serrure" autocomplete="off" autofocus'))}
-    <div class="g2">${champ('Catégorie', `<select name="categorie">${CATS.concat(x && !CATS.includes(x.categorie) ? [x.categorie] : []).map(k => opt(k, k, v.categorie)).join('')}</select>`)}${champ('Montant', mont('montant', v.montant, 'required'))}</div>
+    ${champ('Catégorie', `<select name="categorie">${CATS.concat(x && !CATS.includes(x.categorie) ? [x.categorie] : []).map(k => opt(k, k, v.categorie)).join('')}</select>`)}
+    ${champDevise('Montant', v)}
     <div class="g2">${champ('Date', inp('date', v.date, 'type="date" required'))}${champ('Fournisseur / artisan', inp('fournisseur', v.fournisseur))}</div>
-    <label>À la charge de</label>
-    <div class="choices"><button type="button" data-a="ch" data-v="bailleur" aria-pressed="${v.charge !== 'locataire'}">Bailleur</button><button type="button" data-a="ch" data-v="locataire" aria-pressed="${v.charge === 'locataire'}">Locataire</button></div>
-    <input type="hidden" name="charge" value="${esc(v.charge)}"><p class="hint" id="chHint"></p>
+    ${gerant() ? champ('Payée avec', `<select name="payePar">${opt(S.moi.id, 'Ma caisse (argent encaissé)', v.payePar)}${opt('', 'Payée directement par le propriétaire', v.payePar)}</select>`)
+      : gerants().length ? champ('Payée avec', `<select name="payePar">${payeurs.map(([k, l]) => opt(k, l, v.payePar || '')).join('')}</select>`) : ''}
+    <div id="zRefac"></div>
+    ${champPhoto(v.photo)}
     ${champ('Note', inp('note', v.note))}
     <div class="actions"><button class="btn">Enregistrer</button>${x && admin() ? '<button type="button" class="btn dng" data-a="annul">Annuler la dépense</button>' : ''}</div></form>`,
   { acts: {
-      ch: (d, el) => { const f = el.closest('form'); f.charge.value = d.v; $$('[data-a=ch]', f).forEach(y => y.setAttribute('aria-pressed', y === el)); f._hint(); },
       annul: async () => { fermer(); if (!await confirmer('Annuler cette dépense ?', 'Elle ne sera plus comptée.', 'Annuler la dépense', true)) return;
         try { const j = await enDirect('archiver', { table: 'Depenses', id }); majBase('Depenses', j.objet.objet); sauverCache(); fusionner(); rendre(); toast('Dépense annulée'); } catch (e) { /* signalé */ } }
     }, monter: f => {
     const form = $('form', f), si = form.immeubleId, sl = form.logementId;
-    const remplir = keep => { sl.innerHTML = opt('', "Tout l'immeuble", keep) + logementsDe(si.value).map(l => opt(l.id, 'n° ' + l.numero + (ACT[l.id] ? ' · ' + ACT[l.id].locataire : ''), keep)).join(''); form._hint(); };
-    form._hint = () => { const b = ACT[sl.value] || (x && BX[x.bailId]); $('#chHint', f).textContent = form.charge.value === 'locataire' ? (b && sl.value ? 'Sera ajouté à ce que doit ' + b.locataire + '.' : 'Choisissez un logement occupé.') : ''; };
-    si.onchange = () => remplir(''); sl.onchange = form._hint;
-    remplir(v.logementId);
+    const refac = () => {
+      const b = ACT[sl.value], z = $('#zRefac', f);
+      z.innerHTML = b && !x ? `<label class="toggle"><input type="checkbox" name="refac"><div><b>Refacturer au locataire</b><span>Ajouter ce montant à ce que doit ${esc(b.locataire)}</span></div></label>` : (x && x.factureId ? '<p class="hint">Cette dépense a été refacturée au locataire.</p>' : '');
+    };
+    const remplir = keep => { sl.innerHTML = opt('', "Tout l'immeuble", keep) + logementsDe(si.value).map(l => opt(l.id, 'n° ' + l.numero + (ACT[l.id] ? ' · ' + ACT[l.id].locataire : ''), keep)).join(''); refac(); };
+    si.onchange = () => remplir(''); sl.onchange = refac;
+    remplir(v.logementId); majConversion($('.dev', f));
     form.onsubmit = e => {
       e.preventDefault(); const d = lireForm(form);
       if (!d.libelle.trim()) return erreur(form, 'Décrivez la dépense.');
-      if (!(+d.montant > 0)) return erreur(form, 'Indiquez le montant.');
-      let bailId = '';
-      if (d.charge === 'locataire') { const b = ACT[d.logementId] || (x && BX[x.bailId]); if (!d.logementId || !b) return erreur(form, 'Pour refacturer, choisissez un logement occupé.'); bailId = b.id; }
-      modifier([{ table: 'Depenses', objet: Object.assign(x ? nettoyer(x) : { id: uid(), devise: 'USD' }, { immeubleId: d.immeubleId, logementId: d.logementId, bailId, categorie: d.categorie, libelle: d.libelle.trim(), montant: +d.montant, date: d.date, fournisseur: d.fournisseur, charge: d.charge, note: d.note }) }], 'Dépense');
-      fermer(); toast(d.charge === 'locataire' ? 'Frais ajoutés au compte du locataire' : 'Dépense enregistrée');
+      const m = lireDevise(form); if (m.erreur) return erreur(form, m.erreur);
+      if (!(m.montant > 0)) return erreur(form, 'Indiquez le montant.');
+      const depId = x ? x.id : uid();
+      const ops = [{ table: 'Depenses', objet: Object.assign(x ? nettoyer(x) : { id: depId, charge: 'bailleur' }, { immeubleId: d.immeubleId, logementId: d.logementId,
+        categorie: d.categorie, libelle: d.libelle.trim(), date: d.date, fournisseur: d.fournisseur, note: d.note, photo: d.photo || '', payePar: d.payePar || '' }, m) }];
+      if (d.refac === 'on' && ACT[d.logementId]) {
+        const fid = uid(); ops[0].objet.factureId = fid;
+        ops.push({ table: 'Factures', objet: Object.assign({ id: fid, bailId: ACT[d.logementId].id, date: d.date, type: 'facture', nature: d.categorie === 'Réparation' ? 'Réparation ou casse' : 'Frais divers',
+          libelle: d.libelle.trim(), depenseId: depId, photo: d.photo || '' }, m) });
+      }
+      modifier(ops, 'Dépense');
+      fermer(); toast(ops.length > 1 ? 'Dépense enregistrée et refacturée' : 'Dépense enregistrée');
     };
   } });
 }
 
+function ficheFacture(id) { if (FAC[id]) formFacture(null, null, id); }
 function ficheDepense(id) {
   const x = DEP[id]; if (!x) return;
   if (peutEcrire('Depenses')) return formDepense(id);
   ouvrir('Dépense', `<div class="box"><div class="kv"><span>Description</span><b>${esc(x.libelle)}</b></div><div class="kv"><span>Montant</span><b>${esc(money(x.montant))}</b></div><div class="kv"><span>Date</span><b>${esc(dFr(x.date))}</b></div><div class="kv"><span>Catégorie</span><b>${esc(x.categorie)}</b></div></div>`);
+}
+
+/* ============================== Compte du locataire : factures et avoirs ============================== */
+function formFacture(bailId, type, id) {
+  const x = id ? FAC[id] : null;
+  const b = BX[x ? x.bailId : bailId]; if (!b) return;
+  type = x ? x.type : (type || 'facture');
+  const avoir = type === 'avoir';
+  const v = x || { date: S.auj, nature: 'Eau', devise: 'USD' };
+  const natureAutre = v.nature && !NATURES.includes(v.nature);
+  ouvrir((avoir ? 'Avoir au locataire' : 'Facturer au locataire') + '<small>' + esc(b.locataire) + ' · ' + esc(nomLog(b.logementId)) + '</small>', `<form class="f" novalidate>
+    ${avoir ? `<p class="mut small" style="margin-top:0">Un avoir réduit ce que doit le locataire (remise, travaux payés par lui…). Ce n'est pas un paiement reçu.</p>` : `
+    <label>Nature</label><div class="choices">${NATURES.map(n => `<button type="button" data-a="nat" data-v="${esc(n)}" aria-pressed="${(natureAutre ? 'Autre' : v.nature) === n}">${esc(n)}</button>`).join('')}</div>
+    <input type="hidden" name="nature" value="${esc(natureAutre ? 'Autre' : v.nature)}">
+    <div id="zAutre" ${natureAutre || v.nature === 'Autre' ? '' : 'hidden'}>${champ('Préciser la nature', inp('natureLibre', natureAutre ? v.nature : '', 'placeholder="Ex. Location de parking"'))}</div>`}
+    ${champ(avoir ? 'Motif' : 'Détail', inp('libelle', v.libelle, avoir ? 'required placeholder="Ex. Travaux de peinture payés par le locataire"' : 'placeholder="Ex. Consommation novembre"'))}
+    ${champDevise('Montant', v)}
+    ${champ(avoir ? 'Date' : 'À payer au plus tard le', inp('date', v.date, 'type="date" required'))}
+    ${champPhoto(v.photo, avoir ? 'Pièce justificative' : 'Photo de la facture')}
+    ${champ('Note', inp('note', v.note))}
+    <div class="actions"><button class="btn">${ic('check')}Enregistrer</button>${x && admin() ? `<button type="button" class="btn dng" data-a="annul">Annuler ${avoir ? "l'avoir" : 'la facture'}</button>` : ''}</div></form>`,
+  { acts: {
+      nat: (d, el) => { const f = el.closest('form'); f.nature.value = d.v; $$('[data-a=nat]', f).forEach(y => y.setAttribute('aria-pressed', y === el)); $('#zAutre', f).hidden = d.v !== 'Autre'; },
+      annul: async () => { fermer(); if (!await confirmer('Annuler ?', 'Ce montant ne sera plus compté dans le compte du locataire.', 'Annuler', true)) return;
+        try { const j = await enDirect('archiver', { table: 'Factures', id }); majBase('Factures', j.objet.objet); sauverCache(); fusionner(); rendre(); toast('Annulé'); } catch (e) { /* signalé */ } }
+    }, monter: f => {
+    const form = $('form', f); majConversion($('.dev', f));
+    form.onsubmit = e => {
+      e.preventDefault(); const d = lireForm(form);
+      const m = lireDevise(form); if (m.erreur) return erreur(form, m.erreur);
+      if (!(m.montant > 0)) return erreur(form, 'Indiquez le montant.');
+      if (avoir && !d.libelle.trim()) return erreur(form, "Indiquez le motif de l'avoir.");
+      const nature = avoir ? 'Avoir' : (d.nature === 'Autre' ? (d.natureLibre || '').trim() || 'Autre' : d.nature);
+      modifier([{ table: 'Factures', objet: Object.assign(x ? nettoyer(x) : { id: uid(), bailId: b.id, type }, { nature, libelle: d.libelle.trim(), date: d.date, note: d.note, photo: d.photo || '' }, m) }], avoir ? 'Avoir' : 'Facture');
+      fermer(); toast(avoir ? 'Avoir enregistré' : 'Facture ajoutée au compte de ' + b.locataire);
+    };
+  } });
+}
+
+/* ============================== Autres recettes ============================== */
+function formRecette(id) {
+  if (!immeubles().length) return toast("Ajoutez d'abord un immeuble.", 'err');
+  const x = id ? REC[id] : null;
+  const v = x || { date: S.auj, devise: 'USD', immeubleId: S.filtreImm || immeubles()[0].id, logementId: '' };
+  ouvrir(x ? 'Modifier la recette' : 'Autre recette', `<form class="f" novalidate>
+    <p class="mut small" style="margin-top:0">Argent reçu qui ne vient pas d'un loyer : location ponctuelle, vente de matériel…</p>
+    <div class="g2">${champ('Immeuble', choixImmeuble('immeubleId', v.immeubleId))}${champ('Concerne', '<select name="logementId"></select>')}</div>
+    ${champ('Description', inp('libelle', v.libelle, 'required autocomplete="off" placeholder="Ex. Location de la salle du rez-de-chaussée"'))}
+    ${champDevise('Montant reçu', v)}
+    ${champ('Date', inp('date', v.date, 'type="date" required'))}
+    ${champPhoto(v.photo)}
+    ${champ('Note', inp('note', v.note))}
+    <div class="actions"><button class="btn">Enregistrer</button>${x && admin() ? '<button type="button" class="btn dng" data-a="annul">Annuler la recette</button>' : ''}</div></form>`,
+  { acts: { annul: async () => { fermer(); if (!await confirmer('Annuler cette recette ?', 'Elle ne sera plus comptée.', 'Annuler', true)) return;
+      try { const j = await enDirect('archiver', { table: 'Recettes', id }); majBase('Recettes', j.objet.objet); sauverCache(); fusionner(); rendre(); toast('Recette annulée'); } catch (e) { /* signalé */ } } },
+    monter: f => {
+    const form = $('form', f), si = form.immeubleId, sl = form.logementId;
+    const remplir = keep => { sl.innerHTML = opt('', "Tout l'immeuble", keep) + logementsDe(si.value).map(l => opt(l.id, 'n° ' + l.numero, keep)).join(''); };
+    si.onchange = () => remplir(''); remplir(v.logementId); majConversion($('.dev', f));
+    form.onsubmit = e => {
+      e.preventDefault(); const d = lireForm(form);
+      if (!d.libelle.trim()) return erreur(form, 'Décrivez la recette.');
+      const m = lireDevise(form); if (m.erreur) return erreur(form, m.erreur);
+      if (!(m.montant > 0)) return erreur(form, 'Indiquez le montant.');
+      modifier([{ table: 'Recettes', objet: Object.assign(x ? nettoyer(x) : { id: uid(), encaissePar: S.moi.id }, { immeubleId: d.immeubleId, logementId: d.logementId, libelle: d.libelle.trim(), date: d.date, note: d.note, photo: d.photo || '' }, m) }], 'Recette');
+      fermer(); toast('Recette enregistrée');
+    };
+  } });
+}
+function ficheRecette(id) { if (REC[id]) { if (peutEcrire('Recettes')) return formRecette(id); ouvrir('Recette', `<div class="box"><div class="kv"><span>Description</span><b>${esc(REC[id].libelle)}</b></div><div class="kv"><span>Montant</span><b>${affDevise(REC[id])}</b></div></div>`); } }
+
+/* ============================== Remises de fonds (caisse du gérant) ============================== */
+function formRemise(id, gerantId) {
+  const x = id ? REM[id] : null;
+  const gid = x ? x.gerantId : gerantId || (gerant() ? S.moi.id : (gerants()[0] || {}).id);
+  if (!gid) return toast("Il n'y a pas de gérant.", 'err');
+  const solde = M.caisse(donneesMoteur(), gid).solde;
+  const v = x || { date: S.auj, devise: 'USD', montant: solde > 0 ? solde : '', mode: 'Espèces' };
+  ouvrir((x ? 'Remise' : gerant() ? 'Remise au propriétaire' : 'Remise reçue') + '<small>' + esc(nomPersonne(gid)) + ' · détient ' + esc(money(solde)) + '</small>', `<form class="f" novalidate>
+    ${admin() && !x && gerants().length > 1 ? champ('Gérant', `<select name="gerantId">${gerants().map(g => opt(g.id, g.nom, gid)).join('')}</select>`) : `<input type="hidden" name="gerantId" value="${esc(gid)}">`}
+    ${champDevise('Montant remis', v)}
+    ${champ('Date', inp('date', v.date, 'type="date" required'))}
+    <label>Moyen</label><div class="choices">${['Espèces', 'M-Pesa', 'Orange Money', 'Airtel Money', 'Banque'].map(m => `<button type="button" data-a="mode" data-v="${m}" aria-pressed="${v.mode === m}">${m}</button>`).join('')}</div>
+    <input type="hidden" name="mode" value="${esc(v.mode)}">
+    ${champPhoto(v.photo, 'Preuve (bordereau, capture)')}
+    ${champ('Note', inp('note', v.note))}
+    <div class="actions"><button class="btn">${ic('check')}Enregistrer</button>${x && admin() ? '<button type="button" class="btn dng" data-a="annul">Annuler la remise</button>' : ''}</div></form>`,
+  { acts: { mode: (d, el) => { const f = el.closest('form'); f.mode.value = d.v; $$('[data-a=mode]', f).forEach(y => y.setAttribute('aria-pressed', y === el)); },
+      annul: async () => { fermer(); if (!await confirmer('Annuler cette remise ?', 'Le montant redeviendra détenu par le gérant.', 'Annuler', true)) return;
+        try { const j = await enDirect('archiver', { table: 'Remises', id }); majBase('Remises', j.objet.objet); sauverCache(); fusionner(); rendre(); toast('Remise annulée'); } catch (e) { /* signalé */ } } },
+    monter: f => {
+    const form = $('form', f); majConversion($('.dev', f));
+    form.onsubmit = e => {
+      e.preventDefault(); const d = lireForm(form);
+      const m = lireDevise(form); if (m.erreur) return erreur(form, m.erreur);
+      if (!(m.montant > 0)) return erreur(form, 'Indiquez le montant.');
+      const o = Object.assign(x ? nettoyer(x) : { id: uid() }, { gerantId: d.gerantId, date: d.date, mode: d.mode, note: d.note, photo: d.photo || '' }, m);
+      modifier([{ table: 'Remises', objet: o }], 'Remise');
+      remplacer('Remise enregistrée', `<div class="box"><div class="kv"><span>Montant</span><b>${affDevise(o)}</b></div><div class="kv"><span>Gérant</span><b>${esc(nomPersonne(o.gerantId))}</b></div><div class="kv"><span>Reste détenu</span><b>${esc(money(M.caisse(donneesMoteur(), o.gerantId).solde))}</b></div></div>
+        <div class="row-btns"><button class="btn wa" data-a="pdf">${ic('share')}Reçu de remise (PDF)</button><button class="btn ghost" data-a="fermer">Terminé</button></div>`, { acts: { pdf: () => remisePDF(o.id) } });
+    };
+  } });
+}
+function ficheRemise(id) {
+  const x = REM[id]; if (!x) return;
+  ouvrir('Remise de fonds', `<div class="box"><div class="kv"><span>Gérant</span><b>${esc(nomPersonne(x.gerantId) || x.par)}</b></div><div class="kv"><span>Date</span><b>${esc(dFr(x.date))}</b></div><div class="kv"><span>Montant</span><b>${affDevise(x)}</b></div><div class="kv"><span>Moyen</span><b>${esc(x.mode)}</b></div>${x.note ? `<div class="kv"><span>Note</span><b>${esc(x.note)}</b></div>` : ''}</div>
+    <div class="row-btns">${x.photo ? `<a class="btn ghost" href="${esc(x.photo)}" target="_blank" rel="noopener">${ic('doc')}Preuve</a>` : ''}<button class="btn wa" data-a="pdf">${ic('share')}Reçu PDF</button>${admin() ? '<button class="btn sec2" data-a="mod">' + ic('edit') + 'Modifier</button>' : ''}</div>`,
+  { acts: { pdf: () => remisePDF(id), mod: () => remplacerPar(() => formRemise(id)) } });
+}
+
+/* ============================== Taux du jour ============================== */
+function formTaux() {
+  const H = S.tauxHist || [];
+  ouvrir('Taux du jour', `<form class="f" novalidate>
+    ${champ('1 dollar = … francs congolais', inp('taux', S.P.tauxCDF, 'type="number" inputmode="numeric" min="1" required autofocus'), 'utilisé pour toutes les opérations en francs à partir de maintenant')}
+    <div class="actions"><button class="btn">${ic('check')}Enregistrer</button></div></form>
+    ${H.length ? `<h4>Historique</h4><div class="list">${H.slice(0, 15).map(h => `<div class="item" style="cursor:default"><div class="tx"><b>1 $ = ${esc((+h.taux).toLocaleString('fr-FR'))} FC</b><span>${esc(dFr(String(h.quand).slice(0, 10)))} · ${esc(h.par)}</span></div></div>`).join('')}</div>` : ''}
+    <p class="hint">Les opérations déjà enregistrées gardent le taux du jour où elles ont été faites.</p>`,
+  { monter: f => { $('form', f).onsubmit = async e => {
+    e.preventDefault(); const t = +e.target.taux.value;
+    if (!(t > 0)) return erreur(e.target, 'Indiquez le taux.');
+    try { const j = await enDirect('taux', { taux: t }); S.P = j.parametres; S.tauxHist = j.taux; sauverCache(); fusionner(); rendre(); fermer(); toast('Taux du jour : 1 $ = ' + t.toLocaleString('fr-FR') + ' FC'); } catch (err) { /* signalé */ }
+  }; } });
+}
+
+/* ============================== Profil ============================== */
+function formProfil() {
+  const m = S.moi;
+  ouvrir('Mon profil', `<form class="f" novalidate>
+    <p class="mut small" style="margin-top:0">Ces informations signent vos messages et les reçus que vous établissez.</p>
+    ${champ('Nom affiché', inp('nom', m.nom, 'required'))}
+    ${champ('Fonction', inp('fonction', m.fonction, 'list="fonctions" placeholder="Ex. Propriétaire, Gérant"'), 'apparaît sous votre nom, suivie de l\'immeuble concerné')}
+    <datalist id="fonctions">${FONCTIONS.map(x => `<option value="${x}">`).join('')}</datalist>
+    ${champ('Téléphone', inp('telephone', m.telephone, 'type="tel" inputmode="tel"'))}
+    <div class="box small"><span class="mut">Aperçu de la signature :</span><pre class="msg" id="sig" style="margin-top:6px;background:none;padding:0"></pre></div>
+    <div class="actions"><button class="btn">Enregistrer</button></div></form>`,
+  { monter: f => {
+    const form = $('form', f);
+    const ap = () => { $('#sig', f).textContent = signature({ nom: form.nom.value, fonction: form.fonction.value, telephone: form.telephone.value }, immeubles()[0]); };
+    form.addEventListener('input', ap); ap();
+    form.onsubmit = async e => {
+      e.preventDefault(); const d = lireForm(form);
+      if (!d.nom.trim()) return erreur(form, 'Indiquez votre nom.');
+      try { const j = await enDirect('profil', d); S.moi = j.moi; const q = S.equipe.find(x => x.id === j.moi.id); if (q) Object.assign(q, j.moi); sauverCache(); rendre(); fermer(); toast('Profil enregistré'); } catch (err) { /* signalé */ }
+    };
+  } });
+}
+/** Signature : nom, puis fonction + immeuble, puis téléphone. */
+function signature(pers, imm) {
+  const p = pers || S.moi || {};
+  const f = (p.fonction || '').trim();
+  const ligne2 = f ? f + (imm && imm.nom ? (/^(propriétaire|gérant|gestionnaire)/i.test(f) ? " de l'immeuble " : ' · ') + imm.nom : '') : '';
+  return [p.nom || S.P.bailleurNom || 'Le bailleur', ligne2, p.telephone].filter(Boolean).join('\n');
+}
+
+/* ============================== Documents du bail ============================== */
+function documentsBail(b) { try { return JSON.parse(b.documents || '[]'); } catch (e) { return []; } }
+function ajouterDocument(id) {
+  const b = BX[id];
+  ouvrir('Ajouter un document<small>' + esc(b.locataire) + '</small>', `<form class="f" novalidate>
+    ${champ('Nom du document', inp('nom', '', 'list="docs" required placeholder="Ex. Contrat de bail" autofocus'))}
+    <datalist id="docs"><option value="Contrat de bail"><option value="Pièce d'identité"><option value="État des lieux d'entrée"><option value="Garant"></datalist>
+    ${champPhoto('', 'Photo du document')}
+    <div class="actions"><button class="btn">Enregistrer</button></div></form>`,
+  { monter: f => { $('form', f).onsubmit = e => {
+    e.preventDefault(); const d = lireForm(e.target);
+    if (!d.nom.trim()) return erreur(e.target, 'Nommez le document.');
+    if (!d.photo) return erreur(e.target, 'Ajoutez la photo du document.');
+    const docs = documentsBail(b).concat([{ nom: d.nom.trim(), url: d.photo, date: S.auj }]);
+    modifier([{ table: 'Baux', objet: Object.assign(nettoyer(b), { documents: JSON.stringify(docs) }) }], 'Document');
+    fermer(); toast('Document ajouté');
+  }; } });
+}
+
+/* ============================== Code secret de l'appareil ============================== */
+async function empreinteCode(c) { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('bh:' + c)); return [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+function verrouiller(mode) {
+  // mode : 'ouvrir' (demander le code), 'definir' (choisir un code), 'confirmer'
+  return new Promise(res => {
+    let saisie = '', premier = '', essais = 0;
+    const el = document.createElement('div'); el.className = 'verrou';
+    const titre = () => mode === 'ouvrir' ? 'Entrez votre code secret' : mode === 'definir' ? 'Choisissez un code à 4 chiffres' : 'Confirmez le code';
+    const dessiner = msg => {
+      el.innerHTML = `<div class="bx"><img src="icons/icon-192.png" alt="" width="56" height="56" style="border-radius:14px"><h2 style="margin:12px 0 0;font-size:20px">${titre()}</h2>
+        <div class="pts">${[0, 1, 2, 3].map(i => `<i class="${i < saisie.length ? 'on' : ''}"></i>`).join('')}</div><div class="err2">${esc(msg || '')}</div>
+        <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-n="${n}">${n}</button>`).join('')}<button data-n="x" aria-label="Effacer">⌫</button><button data-n="0">0</button>${mode === 'ouvrir' ? '<span></span>' : '<button data-n="annuler" style="font-size:14px">Annuler</button>'}</div>
+        ${mode === 'ouvrir' ? '<p style="margin-top:18px"><a href="#" data-n="oubli">Code oublié ? Se déconnecter</a></p>' : ''}</div>`;
+    };
+    el.addEventListener('click', async e => {
+      const t = e.target.closest('[data-n]'); if (!t) return; e.preventDefault();
+      const n = t.dataset.n;
+      if (n === 'annuler') { el.remove(); return res(false); }
+      if (n === 'oubli') { el.remove(); LS.del('pin'); deconnecter('Code oublié : rouvrez votre lien de connexion.'); return res(false); }
+      if (n === 'x') { saisie = saisie.slice(0, -1); return dessiner(); }
+      if (saisie.length < 4) saisie += n;
+      dessiner();
+      if (saisie.length < 4) return;
+      if (mode === 'ouvrir') {
+        if (await empreinteCode(saisie) === LS.get('pin', '')) { el.remove(); return res(true); }
+        essais++; saisie = ''; return dessiner(essais >= 5 ? 'Code incorrect. Après plusieurs essais, utilisez « Code oublié ».' : 'Code incorrect');
+      }
+      if (mode === 'definir') { premier = saisie; saisie = ''; mode = 'confirmer'; return dessiner(); }
+      if (saisie === premier) { LS.set('pin', await empreinteCode(saisie)); el.remove(); return res(true); }
+      saisie = ''; premier = ''; mode = 'definir'; dessiner('Les deux codes sont différents, recommencez.');
+    });
+    dessiner(); document.body.append(el);
+  });
+}
+let cacheLe = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') cacheLe = Date.now();
+  else if (LS.get('pin', '') && S.cle && cacheLe && Date.now() - cacheLe > 3 * 60000 && !$('.verrou')) verrouiller('ouvrir');
+});
+
+/* ============================== Export annuel Excel ============================== */
+async function exporterAnnee() {
+  const an = S.per.slice(0, 4);
+  try {
+    toast('Préparation du fichier Excel…');
+    await script(XLSXJS);
+    const X = window.XLSX, D = donneesMoteur(), wb = X.utils.book_new();
+    const synth = [['Mois', 'Loyers attendus ($)', 'Loyers recouvrés ($)', 'Encaissé ($)', 'Autres recettes ($)', 'Dépenses ($)', 'Résultat net ($)']];
+    for (let m = 1; m <= 12; m++) { const k = an + '-' + U.p2(m), g = M.indicateurs(D, S.calc, k); synth.push([moisFr(k), g.attendu, g.recouvre, g.encaisse, g.recettes, g.depenses, g.net]); }
+    const ga = M.indicateurs(D, S.calc, an); synth.push(['Total ' + an, ga.attendu, ga.recouvre, ga.encaisse, ga.recettes, ga.depenses, ga.net]);
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(synth), 'Synthèse');
+    const dans = x => String(x.date || '').startsWith(an) && !x.annule;
+    const pay = S.data.Paiements.filter(dans).map(p => ({ 'Date': p.date, 'Reçu n°': p.numero || '', 'Locataire': (BX[p.bailId] || {}).locataire || '', 'Logement': nomLog((BX[p.bailId] || {}).logementId), 'Montant ($)': p.montant, 'Devise': p.devise || 'USD', 'Montant en FC': p.devise === 'CDF' ? p.montantDevise : '', 'Taux': p.devise === 'CDF' ? p.taux : '', 'Mode': p.mode, 'Référence': p.reference || '', 'Encaissé par': nomPersonne(p.encaissePar) || p.par || '' }));
+    X.utils.book_append_sheet(wb, X.utils.json_to_sheet(pay.length ? pay : [{ 'Date': '' }]), 'Paiements');
+    const fac = S.data.Factures.filter(dans).map(f => ({ 'Date': f.date, 'Type': f.type === 'avoir' ? 'Avoir' : 'Facture', 'Locataire': (BX[f.bailId] || {}).locataire || '', 'Nature': f.nature, 'Détail': f.libelle, 'Montant ($)': f.montant }));
+    X.utils.book_append_sheet(wb, X.utils.json_to_sheet(fac.length ? fac : [{ 'Date': '' }]), 'Factures et avoirs');
+    const dep = S.data.Depenses.filter(dans).map(x => ({ 'Date': x.date, 'Immeuble': (IM[x.immeubleId] || {}).nom || '', 'Logement': x.logementId ? nomLog(x.logementId) : '', 'Catégorie': x.categorie, 'Description': x.libelle, 'Montant ($)': x.montant, 'Fournisseur': x.fournisseur || '', 'Refacturée': x.factureId || x.charge === 'locataire' ? 'oui' : '' }));
+    X.utils.book_append_sheet(wb, X.utils.json_to_sheet(dep.length ? dep : [{ 'Date': '' }]), 'Dépenses');
+    const rec = S.data.Recettes.filter(dans).map(x => ({ 'Date': x.date, 'Immeuble': (IM[x.immeubleId] || {}).nom || '', 'Description': x.libelle, 'Montant ($)': x.montant }));
+    X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rec.length ? rec : [{ 'Date': '' }]), 'Autres recettes');
+    const loc = S.data.Baux.filter(b => S.calc[b.id]).map(b => ({ 'Locataire': b.locataire, 'Logement': nomLog(b.logementId), 'Statut': b.statut === 'termine' ? 'Sorti' : 'En cours', 'Loyer + charges ($)': S.calc[b.id].mensuel, 'Total payé ($)': S.calc[b.id].totalPaye, 'Reste dû ($)': S.calc[b.id].arrieres, 'Caution ($)': b.cautionMontant || 0 }));
+    X.utils.book_append_sheet(wb, X.utils.json_to_sheet(loc.length ? loc : [{ 'Locataire': '' }]), 'Locataires');
+    const buf = X.write(wb, { bookType: 'xlsx', type: 'array' });
+    const nom = 'Balibuno Houses ' + an + '.xlsx';
+    const fichier = new File([buf], nom, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    try { if (navigator.canShare && navigator.canShare({ files: [fichier] })) { await navigator.share({ files: [fichier], title: nom }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+    const url = URL.createObjectURL(fichier); const a = document.createElement('a'); a.href = url; a.download = nom; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000); toast('Fichier téléchargé : ' + nom);
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 /* ============================== Fin de contrat ============================== */
@@ -1170,7 +1562,7 @@ function contexteMessage(id, x) {
   const b = BX[id], c = S.calc[id], P = S.P;
   const ctx = {
     nom: b.locataire, logement: nomLog(b.logementId),
-    sign: [P.bailleurNom, P.bailleurTel].filter(Boolean).join(' · ') || 'Le bailleur',
+    sign: signature(S.moi, IM[(LG[b.logementId] || {}).immeubleId]),
     prochLib: c.prochaine ? 'le loyer de ' + U.nomMois(c.prochaine.mois) : 'le loyer',
     prochMontant: money(c.prochaine ? c.prochaine.montant : c.mensuel), prochEch: c.prochaine ? dFr(c.prochaine.ech) : '',
     du: money(c.arrieres), jours: c.retardJours,
@@ -1275,7 +1667,7 @@ function entete(doc, titre, sous) {
   doc.setFillColor(212, 175, 90); doc.rect(0, 30, W, 1.2, 'F');
   doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text('BALIBUNO HOUSES', 12, 13);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-  doc.text([S.P.bailleurNom, S.P.bailleurTel].filter(Boolean).join('  ·  ') || 'Gestion locative', 12, 20);
+  doc.text(S.P.bailleurNom ? 'Propriétaire : ' + [S.P.bailleurNom, S.P.bailleurTel].filter(Boolean).join('  ·  ') : 'Gestion locative', 12, 20);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(titre, W - 12, 13, { align: 'right' });
   if (sous) { doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.text(sous, W - 12, 20, { align: 'right' }); }
   doc.setTextColor(11, 19, 36);
@@ -1284,7 +1676,7 @@ function pied(doc) {
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   doc.setDrawColor(227, 231, 239); doc.line(12, H - 14, W - 12, H - 14);
   doc.setFontSize(8); doc.setTextColor(110, 118, 135); doc.setFont('helvetica', 'normal');
-  doc.text('Document établi par Balibuno Houses le ' + dFr(S.auj), 12, H - 8);
+  doc.text('Établi le ' + dFr(S.auj) + (S.moi ? ' par ' + S.moi.nom + (S.moi.fonction ? ', ' + S.moi.fonction.toLowerCase() : '') : '') + ' · Balibuno Houses', 12, H - 8);
   doc.setTextColor(11, 19, 36);
 }
 function ligneKV(doc, y, k, v, gras) {
@@ -1331,12 +1723,45 @@ async function recuPDF(pid) {
     y = ligneKV(doc, y, 'Reste dû à ce jour', montantPdf(c.arrieres), true);
     if (c.avance) y = ligneKV(doc, y, 'Avance', montantPdf(c.avance));
     if (p.note) y = ligneKV(doc, y, 'Note', p.note);
-    y += 10;
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(91, 100, 120);
-    doc.text('Signature du bailleur', W - 12, y, { align: 'right' });
+    y += 6;
+    const enc = S.equipe.find(x => x.id === p.encaissePar) || { nom: p.par, fonction: p.parFonction };
+    const imm = IM[(LG[b.logementId] || {}).immeubleId] || {};
+    const fct = (enc.fonction || p.parFonction || '').trim();
+    let mention = 'Encaissé par ' + (enc.nom || p.par || '') + (fct ? ', ' + fct.toLowerCase() + (imm.nom ? " de l'immeuble " + imm.nom : '') : '');
+    if (S.P.bailleurNom && enc.nom !== S.P.bailleurNom && !/propriétaire/i.test(fct)) mention += ', pour le compte de ' + S.P.bailleurNom + ', propriétaire';
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(11, 19, 36);
+    const lignes = doc.splitTextToSize(mention + '.', W - 24); doc.text(lignes, 12, y); y += lignes.length * 5 + 6;
+    doc.setTextColor(91, 100, 120);
+    doc.text('Signature', W - 12, y, { align: 'right' });
     doc.setDrawColor(200, 205, 215); doc.line(W - 70, y + 16, W - 12, y + 16);
     pied(doc);
     await partagerPdf(doc, 'Recu ' + p.numero + '.pdf', 'Reçu de paiement ' + p.numero + ' · ' + b.locataire);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function remisePDF(id) {
+  const x = REM[id];
+  if (x && x._attente) { toast('Envoi de la remise…'); await envoyer(); }
+  const r = REM[id]; if (!r) return;
+  try {
+    const doc = await nouveauPdf('a5');
+    entete(doc, 'REMISE DE FONDS', dFr(r.date));
+    const W = doc.internal.pageSize.getWidth();
+    let y = 44;
+    doc.setFontSize(10); doc.setTextColor(91, 100, 120); doc.text('Montant remis', 12, y);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(24); doc.setTextColor(15, 42, 95); doc.text(montantPdf(r.montant), 12, y + 11);
+    doc.setFont('helvetica', 'italic'); doc.setFontSize(9.5); doc.setTextColor(91, 100, 120);
+    doc.text(doc.splitTextToSize('Soit ' + montantLettres(r.montant) + (r.devise === 'CDF' ? ' (remis ' + fc(r.montantDevise).replace(/\u202f|\u00a0/g, ' ') + ' au taux de ' + r.taux + ' FC pour 1 $)' : '') + '.', W - 24), 12, y + 18);
+    y += 32;
+    y = ligneKV(doc, y, 'Remis par', nomPersonne(r.gerantId) || r.par, true);
+    y = ligneKV(doc, y, 'Remis à', S.P.bailleurNom ? S.P.bailleurNom + ', propriétaire' : 'Le propriétaire');
+    y = ligneKV(doc, y, 'Moyen', r.mode || '');
+    y = ligneKV(doc, y, 'Reste détenu par le gérant', montantPdf(M.caisse(donneesMoteur(), r.gerantId).solde), true);
+    if (r.note) y = ligneKV(doc, y, 'Note', r.note);
+    y += 12; doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(91, 100, 120);
+    doc.text('Signature du gérant', 12, y); doc.text('Signature du propriétaire', W - 12, y, { align: 'right' });
+    pied(doc);
+    await partagerPdf(doc, 'Remise ' + dFr(r.date).replace(/\//g, '-') + '.pdf', 'Remise de fonds du ' + dFr(r.date));
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -1423,7 +1848,7 @@ function formReglages() {
     <h4>Loyers</h4>
     ${champ('Paiement du loyer', `<select name="terme">${opt('echu', 'Après le mois occupé (usage en RDC)', P.terme)}${opt('avance', "D'avance, au début du mois", P.terme)}</select>`)}
     <div class="g2">${champ("Prévenir avant l'échéance", inp('joursAvant', P.joursAvant, 'type="number" inputmode="numeric" min="0" max="31"'), 'En jours.')}${champ('Délai de grâce', inp('delaiGrace', P.delaiGrace, 'type="number" inputmode="numeric" min="0" max="60"'), 'Jours avant « en retard ».')}</div>
-    <div class="g2">${champ('Taux du jour (FC pour 1 $)', inp('tauxCDF', P.tauxCDF, 'type="number" inputmode="numeric" min="1"'))}${champ('Indicatif téléphonique', inp('indicatif', P.indicatif, 'inputmode="numeric"'), '243 = RD Congo')}</div>
+    <div class="g2">${champ('Alerte de fin de bail', inp('joursFinBail', P.joursFinBail || 30, 'type="number" inputmode="numeric" min="0" max="180"'), 'jours avant la fin prévue')}${champ('Indicatif téléphonique', inp('indicatif', P.indicatif, 'inputmode="numeric"'), '243 = RD Congo')}</div>
     <h4>Alertes par e-mail</h4>
     ${champ('Adresse qui reçoit les alertes', inp('emailAlertes', P.emailAlertes, 'type="email" inputmode="email" placeholder="adresse du compte Google par défaut"'))}
     <div class="g2">${champ('Heure de l\'e-mail quotidien', `<select name="heureAlerte">${Array.from({ length: 24 }, (_, h) => opt(h, U.p2(h) + ' h', P.heureAlerte)).join('')}</select>`)}${champ('Fuseau horaire', `<select name="fuseau">${opt('Africa/Kinshasa', 'Kinshasa (Ouest)', P.fuseau)}${opt('Africa/Lubumbashi', 'Lubumbashi, Bukavu, Goma (Est)', P.fuseau)}${opt('Europe/Paris', 'Paris', P.fuseau)}</select>`)}</div>
@@ -1445,45 +1870,56 @@ function formReglages() {
 
 /* ============================== Accès ============================== */
 async function ecranAcces() {
-  const f = ouvrir('Accès et liens de connexion', '<div class="sk" style="height:180px"></div>');
+  const f = ouvrir('Accès et équipe', '<div class="sk" style="height:180px"></div>');
   let L;
   try { L = (await enDirect('acces', { op: 'lister' })).acces; } catch (e) { fermer(); return; }
+  const lib = a => [ROLES[a.role] || a.role, a.fonction, a.immeubles && a.immeubles.length ? a.immeubles.map(i => (IM[i] || {}).nom).filter(Boolean).join(', ') : (a.role === 'administrateur' ? '' : 'tous les immeubles')].filter(Boolean).join(' · ');
   const rendreL = () => {
     const act = L.filter(a => a.actif), rev = L.filter(a => !a.actif);
-    $('.fb', f).innerHTML = `<p class="mut">Chaque personne a son propre lien, utilisable sur son téléphone et son ordinateur. Révoquez un lien perdu ou partagé par erreur : il cesse aussitôt de fonctionner partout.</p>
-      <div class="list">${act.map(a => `<div class="item" style="cursor:default"><div class="av">${ic('key')}</div><div class="tx"><b>${esc(a.nom)}${a.id === S.moi.id ? ' (vous)' : ''}</b><span>${{ proprietaire: 'Propriétaire', gerant: 'Gérant', lecture: 'Consultation' }[a.role]} · ${a.dernier ? 'utilisé le ' + esc(dFr(a.dernier.slice(0, 10))) : 'jamais utilisé'}</span></div>
-        ${a.id !== S.moi.id ? `<button class="btn dng sm" data-a="rev" data-id="${esc(a.id)}">Révoquer</button>` : ''}</div>`).join('')}</div>
-      <form class="f" id="fAcc"><h4>Créer un nouveau lien</h4>
-        ${champ('Pour qui ?', inp('nom', '', 'placeholder="Ex. Claude Balibuno, Gérant Bukavu" required maxlength="60"'))}
-        ${champ('Droits', `<select name="role">${opt('proprietaire', 'Propriétaire (tout)', 'gerant')}${opt('gerant', 'Gérant (encaisser, dépenses, messages)', 'gerant')}${opt('lecture', 'Consultation seulement', 'gerant')}</select>`)}
-        <div class="actions"><button class="btn">${ic('key')}Créer le lien</button></div></form>
+    $('.fb', f).innerHTML = `<p class="mut small" style="margin-top:0">Chaque personne a son propre lien, utilisable sur son téléphone et son ordinateur. <b>Administrateur</b> : tous les droits. <b>Gérant</b> : encaisse, dépenses, messages, sur ses immeubles. <b>Invité</b> : consultation seulement.</p>
+      <div class="list">${act.map(a => `<button class="item" data-a="mod" data-id="${esc(a.id)}"><div class="av">${esc(initiales(a.nom))}</div><div class="tx"><b>${esc(a.nom)}${a.id === S.moi.id ? ' (vous)' : ''}</b><span>${esc(lib(a))}</span><span>${a.dernier ? 'utilisé le ' + esc(dFr(a.dernier.slice(0, 10))) : 'jamais utilisé'}</span></div>${ic('right', 'faint')}</button>`).join('')}</div>
+      <button class="btn full" style="margin-top:14px" data-a="nouv">${ic('plus')}Ajouter une personne</button>
       ${rev.length ? `<h4>Liens révoqués</h4><div class="list">${rev.map(a => `<div class="item" style="cursor:default"><div class="tx"><b class="mut">${esc(a.nom)}</b><span>révoqué</span></div></div>`).join('')}</div>` : ''}`;
-    $('#fAcc', f).onsubmit = async e => {
-      e.preventDefault(); const d = lireForm(e.target);
-      if (!d.nom.trim()) return;
-      try {
-        const j = await enDirect('acces', { op: 'creer', nom: d.nom.trim(), role: d.role });
-        L.push(j.acces); rendreL();
-        afficherLien(j.lien, d.nom.trim());
-      } catch (err) { /* signalé */ }
-    };
   };
-  pile[pile.length - 1].acts.rev = async (d) => {
-    const a = L.find(x => x.id === d.id);
-    const bt = f.querySelector(`[data-a=rev][data-id="${d.id}"]`);
-    if (!bt.dataset.ok) { bt.dataset.ok = 1; bt.textContent = 'Confirmer'; return; }
-    try { L = (await enDirect('acces', { op: 'revoquer', id: d.id })).acces; rendreL(); toast('Lien de « ' + a.nom + ' » révoqué'); } catch (e) { /* signalé */ }
+  const formPers = a => {
+    const v = a || { role: 'gerant', fonction: 'Gérant', immeubles: [] };
+    ouvrir(a ? esc(a.nom) : 'Ajouter une personne', `<form class="f" novalidate>
+      ${champ('Nom', inp('nom', v.nom, 'required placeholder="Ex. Jean Kabeya" maxlength="60"'))}
+      ${champ('Rôle dans l\'application', `<select name="role">${Object.keys(ROLES).map(r => opt(r, ROLES[r], v.role)).join('')}</select>`)}
+      ${champ('Fonction', inp('fonction', v.fonction, 'list="fonctions2" placeholder="Ex. Propriétaire, Gérant"'), 'apparaît dans les messages et sur les reçus')}
+      <datalist id="fonctions2">${FONCTIONS.map(x => `<option value="${x}">`).join('')}</datalist>
+      ${champ('Téléphone', inp('telephone', v.telephone, 'type="tel" inputmode="tel"'))}
+      <div id="zImm"><label>Immeubles accessibles<span class="aide">(aucun coché = tous)</span></label>
+        <div class="chk">${immeubles().map(i => `<label><input type="checkbox" name="imm" value="${esc(i.id)}" ${(v.immeubles || []).includes(i.id) ? 'checked' : ''}>${esc(i.nom)}</label>`).join('')}</div></div>
+      <div class="actions"><button class="btn">${ic('check')}${a ? 'Enregistrer' : 'Créer le lien'}</button>${a && a.id !== S.moi.id ? '<button type="button" class="btn dng" data-a="rev">Révoquer le lien</button>' : ''}</div></form>`,
+    { acts: { rev: async (d, el) => {
+        if (!el.dataset.ok) { el.dataset.ok = 1; el.textContent = 'Confirmer la révocation'; return; }
+        try { L = (await enDirect('acces', { op: 'revoquer', id: a.id })).acces; fermer(); rendreL(); toast('Lien de « ' + a.nom + ' » révoqué'); } catch (e) { /* signalé */ }
+      } }, monter: g => {
+      const form = $('form', g);
+      const vis = () => { $('#zImm', g).hidden = form.role.value === 'administrateur'; }; form.role.onchange = vis; vis();
+      form.onsubmit = async e => {
+        e.preventDefault(); const d = lireForm(form);
+        if (!d.nom.trim()) return erreur(form, 'Indiquez le nom.');
+        const imm = $$('input[name=imm]:checked', g).map(x => x.value);
+        const corps = { nom: d.nom.trim(), role: d.role, fonction: d.fonction.trim(), telephone: d.telephone.trim(), immeubles: d.role === 'administrateur' ? [] : imm };
+        try {
+          if (a) { L = (await enDirect('acces', Object.assign({ op: 'modifier', id: a.id }, corps))).acces; fermer(); rendreL(); toast('Accès modifié'); if (a.id === S.moi.id) charger(true); }
+          else { const j = await enDirect('acces', Object.assign({ op: 'creer' }, corps)); L.push(j.acces); rendreL(); remplacer('Lien créé<small>' + esc(corps.nom) + '</small>', corpsLien(j.lien), { acts: actsLien(j.lien) }); }
+        } catch (err) { /* signalé */ }
+      };
+    } });
   };
+  pile[pile.length - 1].acts.mod = d => formPers(L.find(x => x.id === d.id));
+  pile[pile.length - 1].acts.nouv = () => formPers(null);
   rendreL();
 }
 
-function afficherLien(lien, nom) {
-  const txt = `Bonjour, voici votre lien de connexion à Balibuno Houses. Ouvrez-le dans Chrome sur votre téléphone ou votre ordinateur, puis installez l'application (menu ⋮ › Installer l'application). Ce lien est personnel, merci de ne pas le partager :\n${lien}`;
-  ouvrir('Lien créé<small>' + esc(nom) + '</small>', `<div class="banner warn">${ic('alert')}<div class="tx">Ce lien donne accès aux données. Envoyez-le uniquement à la personne concernée. Il ne sera plus affiché ensuite.</div></div>
+const texteLien = lien => `Bonjour, voici votre lien de connexion à Balibuno Houses. Ouvrez-le dans Chrome sur votre téléphone ou votre ordinateur, puis installez l'application (menu ⋮ › Installer l'application). Ce lien est personnel, merci de ne pas le partager :\n${lien}`;
+const corpsLien = lien => `<div class="banner warn">${ic('alert')}<div class="tx">Ce lien donne accès aux données. Envoyez-le uniquement à la personne concernée. Il ne sera plus affiché ensuite.</div></div>
     <pre class="msg" style="margin-top:12px;word-break:break-all">${esc(lien)}</pre>
-    <div class="row-btns" style="margin-top:12px"><a class="btn wa" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">${ic('wa')}Envoyer par WhatsApp</a><button class="btn sec2" data-a="cp">${ic('copy')}Copier</button></div>`,
-  { acts: { cp: async () => { try { await navigator.clipboard.writeText(lien); toast('Lien copié'); } catch (e) { toast('Copie impossible : sélectionnez le lien à la main.', 'err'); } } } });
-}
+    <div class="row-btns" style="margin-top:12px"><a class="btn wa" href="https://wa.me/?text=${encodeURIComponent(texteLien(lien))}" target="_blank" rel="noopener">${ic('wa')}Envoyer par WhatsApp</a><button class="btn sec2" data-a="cp">${ic('copy')}Copier</button></div>`;
+const actsLien = lien => ({ cp: async () => { try { await navigator.clipboard.writeText(lien); toast('Lien copié'); } catch (e) { toast('Copie impossible : sélectionnez le lien à la main.', 'err'); } } });
 
 /* ============================== Import de la fiche Excel ============================== */
 function ecranImport() {
@@ -1684,6 +2120,24 @@ const A = {
   relancer: d => relancer(d.id),
   fermer: () => fermer(),
   reglages: () => formReglages(),
+  taux: () => formTaux(),
+  profil: () => formProfil(),
+  recette: () => formRecette(),
+  ficheRecette: d => ficheRecette(d.id),
+  ficheFacture: d => ficheFacture(d.id),
+  remise: () => formRemise(),
+  ficheRemise: d => ficheRemise(d.id),
+  ficheCaisse: d => ficheCaisse(d.id),
+  export: () => exporterAnnee(),
+  pin: async () => {
+    if (LS.get('pin', '')) { if (await confirmer('Désactiver le code secret ?', 'L\'application s\'ouvrira sans code sur cet appareil.', 'Désactiver', true)) { LS.del('pin'); rendre(); toast('Code secret désactivé'); } return; }
+    if (await verrouiller('definir')) { rendre(); toast('Code secret activé sur cet appareil'); }
+  },
+  dev: (d, el) => {
+    const z = el.closest('.dev'), f = el.closest('form'), k = z.dataset.k === 'cautionMontant' ? DEV_CAU : DEV;
+    f[k.d].value = d.v; $$('[data-a=dev]', z).forEach(x => x.setAttribute('aria-pressed', x === el));
+    z.querySelector('.zU').hidden = d.v === 'CDF'; z.querySelector('.zC').hidden = d.v !== 'CDF'; majConversion(z);
+  },
   acces: () => ecranAcces(),
   import: () => ecranImport(),
   theme: () => ecranTheme(),
@@ -1724,7 +2178,9 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'recherche') { S.recherche = e.target.value; rendre(); }
+  const z = e.target.closest && e.target.closest('.dev'); if (z) majConversion(z);
 });
+document.addEventListener('change', e => { if (e.target.matches && e.target.matches('input[data-photo]')) envoyerPhoto(e.target); });
 
 function apresRendu() { dessinerGraphique(); }
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(dessinerGraphique, 150); });
@@ -1771,11 +2227,14 @@ function demarrer() {
   S.cle = LS.get('cle', '');
   S.serveur = (window.BH_CONFIG && window.BH_CONFIG.serveur) || LS.get('serveur', '');
   if (!S.cle) return ecranConnexion();
+  if (LS.get('pin', '') && !demarrer.deverrouille) { verrouiller('ouvrir').then(ok => { if (ok) { demarrer.deverrouille = true; demarrer(); } }); return; }
   S.outbox = LS.get('outbox', []);
   const cache = LS.get('cache', null);
   coquille();
   if (cache && cache.base) {
     S.moi = cache.moi; S.P = cache.P || {}; S.base = cache.base; S.sheetUrl = cache.sheetUrl || ''; S.derniereSync = cache.t || 0;
+    S.equipe = cache.equipe || []; S.tauxHist = cache.tauxHist || [];
+    TABLES.forEach(t => { if (!S.base[t]) S.base[t] = []; });
     S.per = auj().slice(0, 7);
     fusionner(); rendre();
   } else {

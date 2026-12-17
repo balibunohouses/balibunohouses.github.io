@@ -100,6 +100,14 @@ var Moteur = (function () {
       }
     }
 
+    // Factures au locataire (eau, électricité, réparation, autre…). Les avoirs sont des crédits, traités plus bas.
+    (d.factures || []).forEach(function (f) {
+      if (f.bailId !== b.id || !actif(f) || f.type === 'avoir' || !(Number(f.montant) > 0) || !f.date) return;
+      var lib = f.nature ? f.nature + (f.libelle ? ' · ' + f.libelle : '') : (f.libelle || 'Facture');
+      items.push({ cle: 'facture:' + f.id, type: 'facture', mois: String(f.date).slice(0, 7), ech: String(f.date).slice(0, 10),
+        libelle: lib, montant: r2(f.montant), factureId: f.id });
+    });
+    // Ancien format : dépenses mises à la charge du locataire.
     (d.depenses || []).forEach(function (x) {
       if (x.bailId === b.id && x.charge === 'locataire' && actif(x) && Number(x.montant) > 0 && x.date) {
         items.push({ cle: 'frais:' + x.id, type: 'frais', mois: String(x.date).slice(0, 7), ech: String(x.date).slice(0, 10),
@@ -125,7 +133,8 @@ var Moteur = (function () {
     pays.forEach(function (p) {
       var mt = r2(p.montant);
       totalPaye = r2(totalPaye + mt);
-      var cible = p.affectation && p.affectation !== 'auto' ? parCle[String(p.affectation).slice(0, 7)] : null;
+      var aff = String(p.affectation || 'auto');
+      var cible = aff !== 'auto' ? parCle[aff.indexOf('facture:') === 0 ? aff : aff.slice(0, 7)] : null;
       if (cible) {
         var a = Math.min(mt, cible.reste);
         cible.paye = r2(cible.paye + a); cible.reste = r2(cible.reste - a);
@@ -133,6 +142,12 @@ var Moteur = (function () {
       }
       pot = r2(pot + mt);
     });
+    // Les avoirs réduisent la dette comme un paiement, sans être de l'argent encaissé.
+    var totalAvoirs = 0;
+    (d.factures || []).forEach(function (f) {
+      if (f.bailId === b.id && actif(f) && f.type === 'avoir' && Number(f.montant) > 0) { totalAvoirs = r2(totalAvoirs + Number(f.montant)); }
+    });
+    pot = r2(pot + totalAvoirs);
     // 2) le reste règle les dettes les plus anciennes
     items.forEach(function (it) {
       if (pot <= 0) return;
@@ -162,7 +177,7 @@ var Moteur = (function () {
     }
     var prochaine = futur ? { ech: futur.ech, montant: futur.reste, jours: ecartJours(futur.ech, auj),
       libelle: futur.libelle, mois: futur.mois } : null;
-    var avance = r2(Math.max(0, totalPaye - totalDu));
+    var avance = r2(Math.max(0, totalPaye + totalAvoirs - totalDu));
     var tarif = hist.length ? tarifDuMois(hist, auj.slice(0, 7)) : { loyer: 0, charges: 0 };
 
     var etat;
@@ -172,7 +187,7 @@ var Moteur = (function () {
     else if (prochaine && prochaine.jours <= avant) etat = 'bientot';
     else etat = 'ajour';
 
-    return { items: items, totalDu: totalDu, totalPaye: totalPaye, arrieres: arrieres, retardJours: retardJours,
+    return { items: items, totalDu: totalDu, totalPaye: totalPaye, totalAvoirs: totalAvoirs, arrieres: arrieres, retardJours: retardJours,
       prochaine: prochaine, avance: avance, etat: etat, anciennete: anciennete,
       loyerActuel: tarif.loyer, chargesActuelles: tarif.charges, mensuel: r2(tarif.loyer + tarif.charges) };
   }
@@ -191,6 +206,33 @@ var Moteur = (function () {
     var m = decalerMois(auj.slice(0, 7), -2);
     for (var i = 0; i < 6; i++) { if (echeanceDuMois(m, jour, P) > auj) return m; m = moisSuivant(m); }
     return auj.slice(0, 7);
+  }
+
+  /**
+   * Caisse d'une personne (gérant) : ce qu'elle a encaissé, payé en dépenses, remis au propriétaire, et ce qu'elle détient.
+   * Les paiements par banque et l'imputation de caution ne passent pas par sa caisse.
+   */
+  function caisse(data, personneId) {
+    var c = { encaisse: 0, depenses: 0, remis: 0, solde: 0, mouvements: [] };
+    (data.paiements || []).forEach(function (p) {
+      if (!actif(p) || p.encaissePar !== personneId || p.mode === 'Banque' || p.mode === 'Caution') return;
+      c.encaisse = r2(c.encaisse + (Number(p.montant) || 0)); c.mouvements.push({ type: 'paiement', date: p.date, montant: Number(p.montant) || 0, ref: p });
+    });
+    (data.recettes || []).forEach(function (x) {
+      if (!actif(x) || x.encaissePar !== personneId) return;
+      c.encaisse = r2(c.encaisse + (Number(x.montant) || 0)); c.mouvements.push({ type: 'recette', date: x.date, montant: Number(x.montant) || 0, ref: x });
+    });
+    (data.depenses || []).forEach(function (x) {
+      if (!actif(x) || x.payePar !== personneId) return;
+      c.depenses = r2(c.depenses + (Number(x.montant) || 0)); c.mouvements.push({ type: 'depense', date: x.date, montant: -(Number(x.montant) || 0), ref: x });
+    });
+    (data.remises || []).forEach(function (x) {
+      if (!actif(x) || x.gerantId !== personneId) return;
+      c.remis = r2(c.remis + (Number(x.montant) || 0)); c.mouvements.push({ type: 'remise', date: x.date, montant: -(Number(x.montant) || 0), ref: x });
+    });
+    c.solde = r2(c.encaisse - c.depenses - c.remis);
+    c.mouvements.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    return c;
   }
 
   /** Calcule tous les baux. Renvoie { bailId: calcul }. */
@@ -213,13 +255,14 @@ var Moteur = (function () {
     (data.baux || []).forEach(function (b) { bailImm[b.id] = logImm[b.logementId]; });
     var ok = function (bid) { return !immeubleId || bailImm[bid] === immeubleId; };
     var dans = function (s) { return String(s || '').indexOf(periode) === 0; };
-    var r = { attendu: 0, recouvre: 0, encaisse: 0, depenses: 0, refacture: 0, arrieres: 0, cautions: 0,
+    var r = { attendu: 0, recouvre: 0, encaisse: 0, depenses: 0, refacture: 0, recettes: 0, factures: 0, arrieres: 0, cautions: 0,
       logements: 0, occupes: 0, a30: 0, a60: 0, plus: 0 };
     (data.baux || []).forEach(function (b) {
       var c = calc[b.id];
       if (!c || !ok(b.id)) return;
       c.items.forEach(function (it) {
         if (it.type === 'loyer' && dans(it.ech)) { r.attendu += it.montant; r.recouvre += it.paye; }
+        if (it.type === 'facture' && dans(it.ech)) r.factures += it.montant;
       });
       r.arrieres += c.arrieres;
       r.a30 += c.anciennete.a30; r.a60 += c.anciennete.a60; r.plus += c.anciennete.plus;
@@ -234,6 +277,11 @@ var Moteur = (function () {
       if (x.charge === 'locataire') r.refacture += Number(x.montant) || 0;
       else r.depenses += Number(x.montant) || 0;
     });
+    (data.recettes || []).forEach(function (x) {
+      if (!actif(x) || !dans(x.date)) return;
+      if (immeubleId && x.immeubleId !== immeubleId) return;
+      r.recettes += Number(x.montant) || 0;
+    });
     var occ = {};
     (data.baux || []).forEach(function (b) { if (!b.archive && b.statut !== 'termine') occ[b.logementId] = true; });
     (data.logements || []).forEach(function (l) {
@@ -242,13 +290,13 @@ var Moteur = (function () {
       if (occ[l.id]) r.occupes++;
     });
     Object.keys(r).forEach(function (k) { r[k] = r2(r[k]); });
-    r.net = r2(r.encaisse - r.depenses);
+    r.net = r2(r.encaisse + r.recettes - r.depenses);
     r.taux = r.attendu ? r.recouvre / r.attendu : null;
     return r;
   }
 
   return { calculerBail: calculerBail, calculerTout: calculerTout, indicateurs: indicateurs,
-    echeanceDuMois: echeanceDuMois, premierMoisNonEchu: premierMoisNonEchu,
+    echeanceDuMois: echeanceDuMois, premierMoisNonEchu: premierMoisNonEchu, caisse: caisse,
     utils: { p2: p2, r2: r2, moisSuivant: moisSuivant, decalerMois: decalerMois, ajouterJours: ajouterJours,
       ecartJours: ecartJours, nomMois: nomMois, dateFr: dateFr, NOMS_MOIS: NOMS_MOIS } };
 })();

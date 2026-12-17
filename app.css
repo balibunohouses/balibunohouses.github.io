@@ -272,3 +272,31 @@ pre.msg{white-space:pre-wrap;font:14.5px/1.5 Inter,sans-serif;background:var(--z
 .kv>b{color:var(--ink);font-weight:600}
 .kv.tot>span{color:var(--ink);font-weight:600}
 .f label{color:var(--mut)}
+
+/* Taux du jour */
+.taux{display:flex;align-items:center;gap:8px;width:100%;margin-top:10px;padding:8px 12px;border-radius:12px;border:1px dashed var(--line);background:transparent;color:var(--mut);font-size:12.5px;text-align:left;cursor:default}
+button.taux{cursor:pointer}
+.taux svg.i{width:16px;height:16px}
+.taux span{flex:1}
+.taux.vieux{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+/* Caisse */
+.caisse-big{font:800 clamp(30px,8vw,40px)/1.1 Manrope,sans-serif;font-variant-numeric:tabular-nums}
+.ph{display:flex;align-items:center;gap:10px;margin-top:10px}
+.ph img{width:54px;height:54px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+details.av{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:0 12px;background:var(--card)}
+details.av summary{cursor:pointer;padding:12px 0;font-size:14px;font-weight:600;color:var(--mut)}
+details.av[open]{padding-bottom:12px}
+.chk{display:flex;flex-wrap:wrap;gap:8px}
+.chk label{display:flex;align-items:center;gap:6px;margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:99px;font-size:14px;font-weight:500;color:var(--ink);background:var(--card)}
+.chk input{width:18px;height:18px;min-height:0;accent-color:var(--brand)}
+/* Code secret */
+.verrou{position:fixed;inset:0;z-index:100;background:linear-gradient(170deg,var(--brand-2),var(--brand) 60%);display:grid;place-items:center;color:#fff;padding:24px}
+.verrou .bx{width:min(320px,100%);text-align:center}
+.verrou .pts{display:flex;gap:14px;justify-content:center;margin:18px 0 24px}
+.verrou .pts i{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.7)}
+.verrou .pts i.on{background:#fff;border-color:#fff}
+.verrou .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.verrou .pad button{height:64px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font:600 24px Manrope,sans-serif;cursor:pointer}
+.verrou .pad button:active{background:rgba(255,255,255,.25)}
+.verrou .err2{color:#FCA5A5;min-height:22px;font-size:14px}
+.verrou a{color:#C7D7FF;font-size:14px}
