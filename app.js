@@ -2,7 +2,7 @@
    Fonctionne avec : config.js (adresse du serveur), moteur.js (calcul des loyers). */
 (() => {
 'use strict';
-const VERSION_APP = '2.0.3';
+const VERSION_APP = '2.0.5';
 const M = window.Moteur, U = M.utils;
 
 /* ============================== Outils ============================== */
@@ -672,10 +672,12 @@ function corpsFicheBail(b, c) {
   <div class="box">
     <div class="kv"><span>Loyer + charges</span><b>${esc(money(c.mensuel))} / mois</b></div>
     <div class="kv"><span>Jour limite</span><b>le ${esc(b.jourLimite || 5)} ${(S.P.terme || 'echu') === 'echu' ? 'du mois suivant' : 'du mois'}</b></div>
-    ${c.prochaine ? `<div class="kv"><span>Prochaine échéance</span><b>${esc(dFr(c.prochaine.ech))} · ${esc(money(c.prochaine.montant))}</b></div>` : ''}
+    ${c.prochaine ? `<div class="kv"><span>Prochaine échéance</span><b>${esc(dFr(c.prochaine.ech))}</b></div><div class="kv"><span>Montant de cette échéance</span><b>${esc(money(c.prochaine.montant))}</b></div>` : ''}
     ${c.avance ? `<div class="kv"><span>Avance</span><b style="color:var(--ok)">${esc(money(c.avance))}</b></div>` : ''}
-    <div class="kv"><span>Caution</span><b>${esc(money(b.cautionMontant))}${b.statut === 'termine' ? ' · rendu ' + esc(money(b.cautionRendue)) : ''}</b></div>
-    <div class="kv"><span>Entrée</span><b>${esc(dFr(b.debut))}${b.finPrevue ? ' · fin prévue ' + esc(dFr(b.finPrevue)) : ''}</b></div>
+    <div class="kv"><span>Caution</span><b>${esc(money(b.cautionMontant))}</b></div>
+    ${b.statut === 'termine' ? `<div class="kv"><span>Caution rendue</span><b>${esc(money(b.cautionRendue))}</b></div>` : ''}
+    <div class="kv"><span>Entrée</span><b>${esc(dFr(b.debut))}</b></div>
+    ${b.finPrevue ? `<div class="kv"><span>Fin prévue</span><b>${esc(dFr(b.finPrevue))}</b></div>` : ''}
     ${b.statut === 'termine' ? `<div class="kv"><span>Sortie</span><b>${esc(dFr(b.dateSortie))}</b></div>` : ''}
     ${b.telephone2 ? `<div class="kv"><span>2e téléphone</span><b>${esc(b.telephone2)}</b></div>` : ''}
     ${b.email ? `<div class="kv"><span>E-mail</span><b>${esc(b.email)}</b></div>` : ''}
@@ -1476,7 +1478,7 @@ async function ecranAcces() {
 }
 
 function afficherLien(lien, nom) {
-  const txt = `Bonjour, voici ton lien de connexion à Balibuno Houses. Ouvre-le dans Chrome sur ton téléphone, puis installe l'application :\n${lien}`;
+  const txt = `Bonjour, voici votre lien de connexion à Balibuno Houses. Ouvrez-le dans Chrome sur votre téléphone, puis installez l'application (menu ⋮ › Installer l'application). Ce lien est personnel, merci de ne pas le partager :\n${lien}`;
   ouvrir('Lien créé<small>' + esc(nom) + '</small>', `<div class="banner warn">${ic('alert')}<div class="tx">Ce lien donne accès aux données. Envoyez-le uniquement à la personne concernée. Il ne sera plus affiché ensuite.</div></div>
     <pre class="msg" style="margin-top:12px;word-break:break-all">${esc(lien)}</pre>
     <div class="row-btns" style="margin-top:12px"><a class="btn wa" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">${ic('wa')}Envoyer par WhatsApp</a><button class="btn sec2" data-a="cp">${ic('copy')}Copier</button></div>`,
