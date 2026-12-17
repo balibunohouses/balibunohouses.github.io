@@ -300,3 +300,34 @@ details.av[open]{padding-bottom:12px}
 .verrou .pad button:active{background:rgba(255,255,255,.25)}
 .verrou .err2{color:#FCA5A5;min-height:22px;font-size:14px}
 .verrou a{color:#C7D7FF;font-size:14px}
+
+/* ===== Vie de l'application ===== */
+.coche{width:76px;height:76px;margin:4px auto 12px}
+.coche svg{width:100%;height:100%;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.coche circle{stroke:var(--ok);stroke-width:3;opacity:.25;fill:var(--ok-bg)}
+.coche path{stroke:var(--ok);stroke-width:4.5;stroke-dasharray:40;stroke-dashoffset:40;animation:trace .45s .15s cubic-bezier(.6,0,.2,1) forwards}
+@keyframes trace{to{stroke-dashoffset:0}}
+.succes{position:fixed;inset:0;z-index:80;display:grid;place-items:center;pointer-events:none;animation:apparait .18s ease}
+.succes .coche{width:110px;height:110px;background:var(--card);border-radius:50%;padding:14px;box-shadow:var(--sh-l);animation:pop .35s cubic-bezier(.2,1.4,.4,1)}
+.succes.fin{opacity:0;transition:opacity .3s}
+@keyframes pop{from{transform:scale(.6)}}
+@keyframes apparait{from{opacity:0}}
+.secoue{animation:secoue .38s}
+@keyframes secoue{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+.toast svg.i{width:20px;height:20px;flex:none}
+.toast.ok svg.i{color:#4ADE80}.toast.err svg.i{color:#FCA5A5}
+.bar .ib.tourne svg{animation:tourne 1s linear infinite}
+@keyframes tourne{to{transform:rotate(360deg)}}
+.anim .list>*,.anim .kpi,.anim .imm,.anim .hero{animation:monte .38s cubic-bezier(.2,.8,.2,1) both}
+.anim .list>*:nth-child(2),.anim .kpi:nth-child(2){animation-delay:.04s}
+.anim .list>*:nth-child(3),.anim .kpi:nth-child(3){animation-delay:.08s}
+.anim .list>*:nth-child(4),.anim .kpi:nth-child(4){animation-delay:.12s}
+.anim .list>*:nth-child(n+5){animation-delay:.16s}
+@keyframes monte{from{opacity:0;transform:translateY(8px)}}
+.btn,.item,.tile,.quick button,.icb,nav.tabs button{transition:transform .12s ease,background-color .15s}
+.item:active,.tile:active,.icb:active{transform:scale(.98)}
+.evo{display:inline-block;font:600 11.5px Inter,sans-serif;margin-left:4px;padding:1px 6px;border-radius:99px;vertical-align:2px}
+.evo.up{color:var(--ok);background:var(--ok-bg)}.evo.down{color:var(--ko);background:var(--ko-bg)}.evo.eq{color:var(--mut);background:var(--zone)}
+.gdet{margin-top:10px;font-size:13.5px}
+.chart svg .grp{cursor:pointer}
+.chart svg .grp:hover rect.fond{fill:var(--zone)}
